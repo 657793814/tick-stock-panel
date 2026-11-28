@@ -12,7 +12,7 @@ import { ReportHistoryPanel } from '@/components/financials/ReportHistoryPanel'
 import { LastStockChip } from '@/components/LastStockChip'
 import { useLastStock } from '@/lib/useLastStock'
 import { useMarket, marketLabel } from '@/lib/market'
-import { fmtBigNum } from '@/lib/format'
+import { fmtBigNum, formatDuration } from '@/lib/format'
 import { toast } from '@/components/Toast'
 
 const TABLE_LABELS: Record<string, string> = {
@@ -203,6 +203,21 @@ export function Financials() {
   const isWaitingTable = (key: string): boolean =>
     !!isFullSync && !tableDoneThisRound(key) && currentSyncingTable !== key
 
+  // 同步耗时(ms): 自本次同步开始 (syncStartedAt) 至当前; 用于进度/时间展示。
+  const syncElapsedMs = syncing && syncStartedAt ? Date.now() - syncStartedAt : 0
+  // 当前正在拉取的动作描述: 明确告诉用户此刻在同步哪张表/到哪了, 而不是笼统的"正在拉取"。
+  const currentSyncLabel = currentSyncingTable
+    ? (TABLE_LABELS[currentSyncingTable] ?? currentSyncingTable)
+    : ''
+  const describeSync = (): string => {
+    if (!syncing || !syncStartedAt) return ''
+    if (currentSyncingTable) {
+      if (isSingleSync) return `正在同步「${currentSyncLabel}」…`
+      return `正在同步财务表，当前「${currentSyncLabel}」，已同步 ${syncedCount}/${TABLE_ORDER.length}…`
+    }
+    return `正在同步全部财务表，已同步 ${syncedCount}/${TABLE_ORDER.length}…`
+  }
+
   return (
     <>
       <PageHeader
@@ -237,10 +252,17 @@ export function Financials() {
       />
 
       <div className="px-3 sm:px-8 py-6 space-y-6 max-w-7xl">
-        {syncing && (
+        {syncing && syncStartedAt && (
           <div className="flex items-center gap-2 rounded-card border border-accent/30 bg-accent/[0.06] px-3 py-2 text-xs text-accent">
             <Loader2 className="h-3.5 w-3.5 animate-spin shrink-0" />
-            正在从财务数据源拉取数据，请稍候…
+            <span className="min-w-0">
+              {describeSync()}
+              {syncElapsedMs > 0 && (
+                <span className="ml-2 font-medium text-muted/80">
+                  耗时 {formatDuration(Math.floor(syncElapsedMs / 1000))}
+                </span>
+              )}
+            </span>
           </div>
         )}
 

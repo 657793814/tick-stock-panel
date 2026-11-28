@@ -577,6 +577,8 @@ interface SuggestOption {
   desc?: string
   /** 可选名称右侧徽标组 (tags / 周期) */
   badges?: string[]
+  /** 是否为已用过的策略 (一键加入时过滤, 并标注) */
+  used?: boolean
 }
 
 function SuggestInput({
@@ -2069,13 +2071,35 @@ function BatchCreateModal({ onClose, onCreated }: { onClose: () => void; onCreat
     // 混入监控规则来源后 auto 不再合法 (后端校验拒绝), 落回买入
     if (row.kind === 'rule') setSide(s => (s === 'auto' ? 'buy' : s))
   }
+  // 一键加入: 在全部可选策略中过滤掉已用过的策略 (避免重复绑同一策略),
+  // 仍按 matchId 去重；统计可用数量用于按钮文案与禁用态。
   const addAllStrategies = () => {
-    const presets = selectableStrategies(strategiesQ.data?.presets ?? [])
+    const addable = selectableStrategies(strategiesQ.data?.presets ?? []).filter(p => !usedStrategyIds.has(p.id))
     setRows(prev => {
       const seen = new Set(prev.map(r => r.matchId))
-      return [...prev, ...presets.filter(p => !seen.has(p.id)).map(p => ({ name: p.name || p.id, kind: 'strategy' as const, matchId: p.id }))]
+      return [...prev, ...addable.filter(p => !seen.has(p.id)).map(p => ({ name: p.name || p.id, kind: 'strategy' as const, matchId: p.id }))]
     })
   }
+  const allStrategyCount = selectableStrategies(strategiesQ.data?.presets ?? []).filter(p => !usedStrategyIds.has(p.id)).length
+
+  // 已有账户已绑用的策略: 取自对比行的 auto_rules (match_kind=strategy 的 match_id)。
+  // 一键加入时据此过滤掉已用策略, 避免重复绑同一策略; 同时给这些策略打「已使用」标签。
+  const cmpQ = useQuery({
+    queryKey: QK.paperCompare,
+    queryFn: api.paperCompare,
+    placeholderData: (prev) => prev,
+    staleTime: 60_000,
+  })
+  const usedStrategyIds = useMemo(() => {
+    const set = new Set<string>()
+    for (const row of cmpQ.data?.accounts ?? []) {
+      for (const rule of row.auto_rules ?? []) {
+        if (rule.match_kind === 'strategy' && rule.match_id) set.add(rule.match_id)
+      }
+    }
+    return set
+  }, [cmpQ.data])
+  const isUsedStrategy = (id: string) => usedStrategyIds.has(id)
 
   const valid = rows.length >= 1
     && rows.every(r => r.matchId.trim().length > 0)
@@ -2084,6 +2108,7 @@ function BatchCreateModal({ onClose, onCreated }: { onClose: () => void; onCreat
     && Number(commissionWan) >= 0 && Number(stampQian) >= 0 && Number(slippageBps) >= 0
 
   const quickQuery = quickId.trim().toLowerCase()
+  const used = (s: { id: string }) => isUsedStrategy(s.id)
   const quickOptions: SuggestOption[] = quickKind === 'strategy'
     ? selectableStrategies(strategiesQ.data?.presets ?? [], [quickId])
         .filter(s => !quickQuery || s.name.toLowerCase().includes(quickQuery) || s.id.toLowerCase().includes(quickQuery) || (s.tags ?? []).some(t => t.toLowerCase().includes(quickQuery)))
@@ -2091,11 +2116,15 @@ function BatchCreateModal({ onClose, onCreated }: { onClose: () => void; onCreat
           value: s.id,
           label: strategyOptionLabel(s),
           desc: s.description || undefined,
-          badges: [
-            ...(s.library?.group_name ? [s.library.group_name] : []),
-            ...(s.timeframes ?? []).map(tf => tf === '1d' ? '日线' : tf === '1m' ? '分钟' : tf),
-            ...(s.tags ?? []).slice(0, 2),
-          ].slice(0, 3),
+          // 已绑用过的策略加「已使用」标签, 与一键加入的过滤口径一致
+          used: used(s),
+          badges: used(s)
+            ? ['已使用', ...(s.library?.group_name ? [s.library.group_name] : []), ...(s.timeframes ?? []).map(tf => tf === '1d' ? '日线' : tf === '1m' ? '分钟' : tf), ...(s.tags ?? []).slice(0, 2)]
+            : [
+                ...(s.library?.group_name ? [s.library.group_name] : []),
+                ...(s.timeframes ?? []).map(tf => tf === '1d' ? '日线' : tf === '1m' ? '分钟' : tf),
+                ...(s.tags ?? []).slice(0, 2),
+              ],
         }))
     : (rulesQ.data?.rules ?? [])
         .filter(r => !quickQuery || r.name.toLowerCase().includes(quickQuery) || r.id.toLowerCase().includes(quickQuery))
@@ -2149,11 +2178,11 @@ function BatchCreateModal({ onClose, onCreated }: { onClose: () => void; onCreat
             {quickKind === 'strategy' && (
               <button
                 onClick={addAllStrategies}
-                disabled={selectableStrategies(strategiesQ.data?.presets ?? []).length === 0}
+                disabled={allStrategyCount === 0}
                 className="rounded-btn border border-border px-2.5 py-1 text-[11px] text-secondary transition-colors hover:border-accent/40 hover:text-accent disabled:opacity-40"
-                title="把现有策略各开一个账户 (单次最多 60 个)"
+                title="把未被绑用的可选策略各开一个账户 (单次最多 60 个, 已用策略已过滤)"
               >
-                全部策略一键加入 ({selectableStrategies(strategiesQ.data?.presets ?? []).length})
+                全部策略一键加入 ({allStrategyCount})
               </button>
             )}
           </div>

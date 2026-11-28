@@ -769,11 +769,12 @@ export function SettingsDataSourcesPanel({ highlight }: { highlight?: string } =
             const pluginUnavailable = plugin && !plugin.available
             const installing = installMut.isPending && installMut.variables === item.name
             const uninstalling = uninstallMut.isPending && uninstallMut.variables === item.name
-            const declared = new Set(item.datasets)
-            // TickFlow 展示注册表全量能力 (含档位锁定态); 其余源按声明过滤
+            // TickFlow 展示注册表全量能力 (含档位锁定态); 其余源按「该源是否提供该能力」过滤
+            // (候选含经 financial 子集提供的能力, 如 shares, 故不必再单独声明 shares 数据集)
+            const isSource = (cap: CapabilityRoute) => cap.candidates.some(x => x.name === item.name)
             const chipCaps = isTf
               ? matrixCaps
-              : matrixCaps.filter(c => declared.has(c.id))
+              : matrixCaps.filter(c => isSource(c))
             return (
               <div
                 key={item.name}
@@ -1009,7 +1010,9 @@ function PluginDetail({ plugin, isActive, matrixCaps, servingSet, refresh }: {
   matrixCaps: CapabilityRoute[]
   servingSet: Set<string>
 }) {
-  const declared = new Set(plugin.datasets)
+  // 源是否提供该能力: 按矩阵候选判定 (候选含经 financial 子集提供的能力, 如 shares,
+  // 故不必再单独声明 shares 数据集), 与数据源卡片 chipCaps 同口径
+  const provides = (cap: CapabilityRoute) => cap.candidates.some(x => x.name === plugin.name)
   return (
     <section className="rounded-card border border-border bg-surface p-6">
       {/* 介绍 */}
@@ -1031,7 +1034,7 @@ function PluginDetail({ plugin, isActive, matrixCaps, servingSet, refresh }: {
           <PluginMetadata plugin={plugin} />
           <div className="mt-2">
             <CapabilityChips
-              caps={matrixCaps.filter(c => declared.has(c.id))}
+              caps={matrixCaps.filter(c => provides(c))}
               servingSet={servingSet}
               isTickFlow={false}
               paid={plugin.billing === 'points'}
@@ -1066,13 +1069,13 @@ function PluginDetail({ plugin, isActive, matrixCaps, servingSet, refresh }: {
             {matrixCaps.map(cap => {
               const Icon = CAP_ICON[cap.id] ?? Database
               const serving = servingSet.has(cap.id)
-              const declaredCap = declared.has(cap.id)
+              const providesCap = provides(cap)
               return (
                 <div key={cap.id} className="flex items-center gap-2.5 px-3 py-1.5">
                   <Icon className="h-3.5 w-3.5 text-secondary shrink-0" />
                   <div className="flex-1 min-w-0 truncate">
                     <span className="text-xs text-foreground">{cap.label}</span>
-                    {plugin.billing === 'points' && declaredCap && (
+                    {plugin.billing === 'points' && providesCap && (
                       <span className="ml-1.5 rounded bg-warning/15 px-1 py-px text-[9px] font-medium leading-none text-warning">积分</span>
                     )}
                     <span className="ml-1.5 text-[10px] text-muted/60">{cap.desc}</span>
@@ -1081,7 +1084,7 @@ function PluginDetail({ plugin, isActive, matrixCaps, servingSet, refresh }: {
                     <span className="w-[56px] text-right text-[10px] text-bear inline-flex items-center justify-end gap-0.5 shrink-0">
                       <Check className="h-2.5 w-2.5" />服务中
                     </span>
-                  ) : declaredCap ? (
+                  ) : providesCap ? (
                     <span className={`w-[56px] text-right text-[10px] shrink-0 ${plugin.available ? 'text-secondary' : 'text-warning/80'}`}>
                       {plugin.available ? '已适配' : '未就绪'}
                     </span>
