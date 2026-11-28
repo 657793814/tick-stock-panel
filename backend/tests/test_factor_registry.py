@@ -82,13 +82,13 @@ GOLDEN_COLUMNS: list[dict] = [
     {"id": "revenue_yoy_latest", "label": "营收增速(最新公告)", "group": "财务", "desc": "最新已公告营业收入同比(%)"},
     {"id": "net_income_yoy_latest", "label": "净利增速(最新公告)", "group": "财务", "desc": "最新已公告归母净利润同比(%)"},
     {"id": "debt_ratio_latest", "label": "资产负债率(最新公告)", "group": "财务", "desc": "最新已公告资产负债率(%)"},
-    # --- 股东结构批次 (2026-11-28): 插于财务组之后, 前 48 项挖掘调度顺序不变 ---
-    {"id": "holder_num", "label": "股东户数(最新公告)", "group": "股东结构", "desc": "最新已披露股东户数(户); 户数下降通常代表筹码集中"},
-    {"id": "holder_num_chg", "label": "股东户数环比(最新公告)", "group": "股东结构", "desc": "相邻已披露报告期股东户数变化率(%)"},
-    {"id": "top10_hold_ratio", "label": "前十大股东持股比例", "group": "股东结构", "desc": "前十大股东合计持股比例(%)"},
-    {"id": "top10_flow_ratio", "label": "前十大流通股东持股比例", "group": "股东结构", "desc": "前十大流通股东合计持股比例(%)"},
-    {"id": "top10_hhi", "label": "前十大股东集中度", "group": "股东结构", "desc": "前十大股东持股比例平方和/10000, 0~1, 越高越集中"},
-    {"id": "top10_new_count", "label": "前十大新进家数", "group": "股东结构", "desc": "最新报告期前十大股东中新进家数(家)"},
+    # --- 财务报表派生 (同花顺三表, 点时) ---
+    {"id": "rd_ratio_latest", "label": "研发费用率(最新公告)", "group": "财务", "desc": "最新已公告研发费用 / 营业收入(%)"},
+    {"id": "operating_margin_latest", "label": "营业利润率(最新公告)", "group": "财务", "desc": "最新已公告营业利润 / 营业收入(%)"},
+    {"id": "cash_asset_ratio_latest", "label": "货币资金占比(最新公告)", "group": "财务", "desc": "最新已公告货币资金 / 总资产(%)"},
+    {"id": "receivable_asset_ratio_latest", "label": "应收占比(最新公告)", "group": "财务", "desc": "最新已公告应收账款 / 总资产(%)"},
+    {"id": "ocf_to_net_income_latest", "label": "净现比(最新公告)", "group": "财务", "desc": "最新已公告经营现金流净额 / 净利润; 盈利质量"},
+    {"id": "capex_to_revenue_latest", "label": "资本开支率(最新公告)", "group": "财务", "desc": "最新已公告资本开支 / 营业收入(%)"},
     # --- 扩充批次 (2026-09-05): 追加于目录尾部, 前 48 项挖掘调度顺序不变 ---
     {"id": "log_float_mv", "label": "流通市值对数", "group": "规模", "desc": "ln(收盘价 x 当日成交量 / 换手率), 由换手率反推流通股本, 高值代表大盘"},
     {"id": "momentum_120d", "label": "120日动量", "group": "动量", "desc": "120个交易日累计收益率 (中期动量, 与短窗口互补)"},
@@ -250,7 +250,7 @@ def test_catalog_counts_and_kinds() -> None:
     virtual = [spec for spec in specs if spec.kind == "virtual"]
     assert len(virtual) == 52  # ma/ema 10 + 原有 26 + 扩充批次 16
     financial = [spec for spec in specs if spec.pit]
-    assert len(financial) == 20  # 财务 7 + 股东结构 6 + 龙虎榜 3 + 两融 4
+    assert len(financial) == 20  # 财务 13 + 龙虎榜 3 + 两融 4
     assert all(spec.pit_source == "financial_announce" for spec in financial)
     assert all(spec.asset_types == frozenset({"stock"}) for spec in financial)
 
@@ -277,7 +277,7 @@ def test_asset_type_filter() -> None:
     stock = all_factors(asset_type="stock")
     etf = all_factors(asset_type="etf")
     assert len(stock) == 90
-    assert len(etf) == 70  # 财务/股东/事件 20 项仅股票
+    assert len(etf) == 70  # 财务/事件 20 项仅股票
 
 
 def test_register_factor_rejects_duplicate() -> None:

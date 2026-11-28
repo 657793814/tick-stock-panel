@@ -13,6 +13,7 @@ import { Loader2, Download, CheckCircle2, Hourglass, Clock, Table2 } from 'lucid
 import { useFinancialStatus, useFinancialSync } from '@/lib/useFinancials'
 import { fmtBigNum } from '@/lib/format'
 import { toast } from '@/components/Toast'
+import { FinancialSyncProgressCard } from './FinancialSyncProgress'
 
 const TABLE_LABELS: Record<string, string> = {
   metrics: '核心指标',
@@ -28,8 +29,8 @@ export function FinancialSyncPanel() {
   const { data: status, isLoading } = useFinancialStatus()
   const syncMut = useFinancialSync()
 
-  // 本次同步的起止追踪: 后端每张表完成即更新 last_sync, 用时间戳判断进度,
-  // 与财务分析页同一套口径 (那里是全页 5 张卡, 这里是紧凑列表)。
+  // 本次同步的起止追踪: 服务端进度 (status.progress) 是主依据; 刚点击尚未
+  // 拿到进度时, 用点击时刻 + last_sync 时间戳兜底, 与财务分析页同一套口径。
   const [syncStartedAt, setSyncStartedAt] = useState<number | null>(null)
   const [syncSingleTable, setSyncSingleTable] = useState<string | null>(null)
 
@@ -46,20 +47,37 @@ export function FinancialSyncPanel() {
     }
   }, [syncing, syncStartedAt])
 
+  const progress = status?.progress ?? null
+  // 哪些表本轮已完成: 优先用服务端的「第几张表」(中途打开弹窗也准确),
+  // 没有进度时退回 last_sync 时间戳推断。
   const doneThisRound = (key: string): boolean => {
-    if (!syncStartedAt || !syncing) return false
+    if (!syncing) return false
+    const idx = TABLE_ORDER.indexOf(key as (typeof TABLE_ORDER)[number])
+    if (progress && progress.table_total > 1 && idx >= 0 && idx !== progress.table_index) {
+      return idx < progress.table_index
+    }
+    if (!syncStartedAt) return false
     if (syncSingleTable && key !== syncSingleTable) return false
     const ls = lastSync[key]
     return !!ls && new Date(ls).getTime() >= syncStartedAt
   }
   const isFullSync = syncing && syncStartedAt !== null && !syncSingleTable
-  const currentSyncingTable = syncStartedAt !== null && syncing
-    ? (syncSingleTable
-        ? (doneThisRound(syncSingleTable) ? null : syncSingleTable)
-        : TABLE_ORDER.find(t => !doneThisRound(t)) ?? null)
+  const currentSyncingTable = syncing
+    ? (progress?.table
+        ?? (syncStartedAt !== null
+          ? (syncSingleTable
+              ? (doneThisRound(syncSingleTable) ? null : syncSingleTable)
+              : TABLE_ORDER.find(t => !doneThisRound(t)) ?? null)
+          : null))
     : null
-  const isWaiting = (key: string): boolean =>
-    !!isFullSync && !doneThisRound(key) && currentSyncingTable !== key
+  const isWaiting = (key: string): boolean => {
+    if (!syncing) return false
+    const idx = TABLE_ORDER.indexOf(key as (typeof TABLE_ORDER)[number])
+    if (progress && progress.table_total > 1 && idx >= 0) {
+      return idx > progress.table_index
+    }
+    return !!isFullSync && !doneThisRound(key) && currentSyncingTable !== key
+  }
 
   const syncedCount = TABLE_ORDER.filter(t => doneThisRound(t)).length
 
@@ -112,6 +130,10 @@ export function FinancialSyncPanel() {
         5 张表同属「财务数据」这一个能力 (同一数据源 / 同一门禁), 可整体同步或单独更新某一张。
         财务不在盘后管道内, 需在此手动拉取。
       </div>
+
+      {syncing && progress && (
+        <FinancialSyncProgressCard progress={progress} labels={TABLE_LABELS} />
+      )}
 
       <div className="divide-y divide-border/50 rounded-card border border-border bg-base/20">
         {TABLE_ORDER.map(key => {
@@ -174,7 +196,7 @@ export function FinancialSyncPanel() {
       </div>
 
       <div className="flex items-center gap-2">
-        {syncing && (
+        {syncing && !progress && (
           <span className="flex min-w-0 items-center gap-1.5 text-[11px] text-accent/80">
             <Loader2 className="h-3 w-3 shrink-0 animate-spin" />
             <span className="truncate">

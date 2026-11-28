@@ -388,15 +388,21 @@ class GenericHTTPProvider:
         table: str,
         symbols: list[str],
         latest_only: bool = True,
+        *,
+        on_progress: Callable[[int, int, str], None] | None = None,
     ) -> pl.DataFrame:
         """拉取财务数据。table 包含四张财务报表及 shares 股本表。
 
         custom 源用一个 'financial' dataset 配置覆盖全部财务表; 请求时把 table 作为参数传给上游,
         上游根据 table 返回对应数据。字段由数据源决定, 这里只确保有 symbol 列。
+
+        on_progress: 可选进度回调 (已处理标的数, 总标的数, 动作描述), 逐批上报;
+        同步服务据此显示「拉到第几批/多少只」, 上游数据源无需感知。
         """
         cfg = self._dataset("financial")
         frames: list[pl.DataFrame] = []
         chunks = chunked(symbols, cfg.batch)
+        done = 0
         for i, chunk in enumerate(chunks):
             sleep_between_batches(i, cfg.rpm)
             # 把 table 注入到请求参数 (上游据此区分财务表)
@@ -412,9 +418,13 @@ class GenericHTTPProvider:
             df = self._mapped_frame(cfg, rows)
             if not df.is_empty():
                 frames.append(df)
+            done += len(chunk)
+            if on_progress is not None:
+                on_progress(done, len(symbols), "")
         if not frames:
             return pl.DataFrame()
         return pl.concat(frames, how="diagonal_relaxed")
+
 
     @classmethod
     def _normalize_minute(cls, df: pl.DataFrame) -> pl.DataFrame:

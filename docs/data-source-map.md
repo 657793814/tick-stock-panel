@@ -13,7 +13,7 @@
 | ① 能力路由 · 行情数据集 | `daily` / `adj_factor` / `realtime` / `minute` / `depth5` / `financial` / `full_minute` | `设置 → 数据源 → 能力路由`，偏好字段路由到 TickFlow 或插件/自定义源 |
 | ② 能力路由 · 事件类数据集 | `moneyflow`（个股资金流）/ `lhb`（龙虎榜）/ `margin`（融资融券） | 同一矩阵，`tf_provides=false`（TickFlow 不提供），默认路由 `eastmoney` |
 | ③ 扩展数据 (ext_data) | `data/ext_data/` 下用户配置的表和列 | 板块轮动「资金流」等维度按「表id.列名」引用，不写死来源 |
-| ④ 专有服务 | 复盘页龙虎榜、盘前风向标（fuyao）；xtick 页 | 不走能力路由，服务内直接调用指定 provider，源不可用时明确降级 |
+| ④ 专有服务 | 复盘页龙虎榜、盘前风向标（fuyao） | 不走能力路由，服务内直接调用指定 provider，源不可用时明确降级 |
 
 ## 2. 页面 × 数据来源
 
@@ -24,8 +24,7 @@
 | AI 复盘正文中的龙虎榜摘要 / 风向标摘要 | `services/market_recap.py` | **fuyao 专有** | 复用上两条链路；失败为空串，不阻断复盘主流程 |
 | 「东方财富」页（龙虎榜 / 融资融券表） | `/api/eastmoney/*` → `services/eastmoney_sync.py` → `data/financials/{lhb_metrics,margin_metrics}` | **eastmoney 插件** | 手动同步（页面按钮或 `POST /api/eastmoney/sync/{table}`）；落盘后注册为「龙虎榜」「融资融券」因子组，T 日数据 T+1 生效 |
 | 个股资金流（ext 因子列） | `scripts/ingest_moneyflow_factors.py` → `provider.get_moneyflow()` → ext_data timeseries | **eastmoney 插件** | 逐标的拉取，T-1 平移防前视；供选股/回测/板块轮动引用 |
-| 板块轮动卡「资金流」维度 | `services/sector_rotation.py` 读用户选择的扩展数据列 | **ext_data**（不写死来源） | 候选是全部扩展表数值列；典型填充者是上面的东财 moneyflow 因子列或 xtick，但完全取决于用户选择 |
-| xtick 页（情绪 / 板块 / moneyflow 等） | `services/xtick.py` → xtick 插件 | **xtick 插件** | xtick 自带 `moneyflow` 数据集，与东财 moneyflow 是不同来源 |
+| 板块轮动卡「资金流」维度 | `services/sector_rotation.py` 读用户选择的扩展数据列 | **ext_data**（不写死来源） | 候选是全部扩展表数值列；典型填充者是上面的东财 moneyflow 因子列，但完全取决于用户选择 |
 | 日 K / 分时 / 实时快照 / 五档 / 财务 | 能力路由数据集（通道①） | 见设置页能力路由矩阵 | 默认 TickFlow；路由到插件（如 fuyao 声明 realtime/daily/adj_factor/financial，腾讯声明 minute）时以路由为准 |
 | 侧栏指数条 / 市场总览指数 | `services/index_const.py` 固定四只核心指数 | 当前实时路由源 | 产品级固定契约，不走路由矩阵；自定义源经 `get_realtime_indices` 补充协议拉取，失败保留上轮缓存，无数据由本地日 K 兜底 |
 | 市场主线（板块/概念识别） | `services/market_mainline.py` | **本地计算**（enriched 涨停梯队 + `ext_gn_ths` 概念成分快照） | 历史回看存在概念归属漂移（MEMBERSHIP_NOTE 随 API 返回） |
@@ -60,7 +59,36 @@
 - 分时/前复权日 K 仍为 `raw()` 按需直取。
 - 公开接口无 SLA，逐批/逐标的节流，失败 fail-closed 不静默跨源。
 
-## 5. 事件类能力的路由注册（2026-11-28 起）
+## 5. 新浪财经插件的现状
+
+`backend/app/plugins/sina/` 已内置，免注册免 token，能力边界以**新浪财经公开 API**
+为准，规划与实测见 `external-project-capability-analysis/sina-data-source-plan.md`。
+
+路由数据集为 **realtime / depth5 / daily / minute / full_minute / financial**：
+
+- **realtime**：`Market_Center.getHQNodeData` 分页枚举全市场（沪深北，80 只/页），
+  原生携带换手率/PE/PB/总市值/流通市值，映射为 realtime 附加列
+  `market_cap_wan_yuan` / `float_market_cap_wan_yuan` / `pe` / `pb`；
+  按标的补拉与核心指数补拉走 `hq.sinajs.cn/list=`；
+- **depth5**：`hq.sinajs.cn` 行情行 `[10..29]` 自带买卖五档，上游量单位为**股**，
+  provider 边界 `/100` 转项目契约的手；失败 fail-closed，不跨源回退；
+- **daily / minute**：`CN_MarketData.getKLineData` 单标的 count 模式，原始价、量股→手，
+  分钟 `amount` 为上游元值，日线 `amount` 由股数×收盘价推算；上游不接受日期范围，
+  日线按窗口切片、分钟按 1m 深度约 5 交易日保守声明；新浪无除权因子，
+  走日 K 时需另配 `adj_factor_provider`；
+- **full_minute**：新浪无批量端点，逐标的 1m 当日窗口（修复轮 `get_intraday_batch`
+  + 增量轮 `get_intraday_latest`），全市场一轮约 10 分钟量级；个别标的失败记日志跳过，
+  偶缺分钟不插值；
+- **financial**：三大报表（`vDOWN_*`）、财务指标（`vFD_FinancialGuideLine`）与历史股本
+  （`vCI_StockStructure`）映射为项目 canonical 列。报告期经四类财报公告页
+  （`vCB_Bulletin`）建立 `announce_date` 门控，**无公告映射的报告期不产出**（防未来函数）；
+- **估值字段**为上游即时快照，只作展示与 `raw("valuation")` 直取；项目 `pb_latest`
+  因子固定 `close / bps`，不得用上游 `pb` 替换；
+- **同花顺协作**：同花顺财务路由无股本接口，其 `get_financials("shares")` 显式委托
+  新浪股本历史（能力互补，非失败回退），三表与指标仍由同花顺提供；
+- 上游需 `Referer: https://finance.sina.com.cn`，行情/F10 页面 GB18030 编码，公开接口无 SLA。
+
+## 6. 事件类能力的路由注册（2026-11-28 起）
 
 `moneyflow` / `lhb` / `margin` 已注册进能力路由矩阵（`data_providers/capabilities.py`，
 声明 `tf_provides: false`）：
@@ -69,34 +97,9 @@
   候选/置灰/门控语义与行情能力一致；
 - TickFlow 不提供这三类数据，任何档位都不会出现在候选里；偏好非法值由 preferences
   getter 回退 `eastmoney`（不是 tickflow）；
-- **资金流候选源**：eastmoney（provider 方法 `get_moneyflow`）与 xtick
-  （`/doc/hot/historymoney`，most/big/small → 超大/大/小单，占比为空；
-  行结构未实测，解析 fail-closed）；
-- **龙虎榜**：xTick 上游是席位明细口径（buyTop5/sellTop5），与 `lhb_metrics`
-  因子表口径不同，未注册路由；待统一契约后再接入；
+- **资金流候选源**：eastmoney（provider 方法 `get_moneyflow`）；
 - 取数形态差异（moneyflow 逐标的 / lhb·margin 按日全市场）见
   `docs/plugin-development.md` 事件数据集契约。
-
-## 6. xTick 路由数据集（2026-11-28 起）
-
-`plugins/xtick` 的 datasets 扩展为 `[realtime, depth5, financial, daily, minute,
-full_minute, moneyflow]`：
-
-| 数据集 | 端点与形态 | 实测状态 |
-| --- | --- | --- |
-| realtime | `/doc/quant/data` 全市场单请求 | ✅ 已实测 |
-| depth5 | `/doc/order/deep` ≤50 只/批 | ✅ 已实测 |
-| financial | `/doc/gaap` + `/doc/capital` 逐标的 | ✅ 已实测 |
-| daily | `/doc/kline/market` fq=1 不复权，单标的日期范围 | ⚠️ 行结构/单位按官方 SDK bean 推定，**未实测** |
-| minute | 同端点 period=1m，单标的按日 | ⚠️ 未实测 |
-| full_minute | `/doc/order/minute` **批量** ≤50 只/请求（官方文档宣称支持 all），全市场一轮 ≈112 请求；批量解析 0 行自动回退单标的 1m K线 | ⚠️ 未实测 |
-| moneyflow | `/doc/hot/historymoney` 单标的区间，映射东财 schema | ⚠️ 未实测 |
-
-⚠️ 维护者此前实测发现 `/doc/core/batchkline` 成交量与成交额为常规日 K 的 2 倍
-（上游口径异常），该端点**不使用**。daily/minute/full_minute/moneyflow 的
-volume(手)/amount(元) 口径依据官方 Java SDK `Minute` bean 与前端列定义推定；
-**配置 Token 后先在设置页对上述数据集「试拉」，与本地日K对照核验单位后再用于
-全市场回填。**
 
 ## 7. 改动核对清单
 

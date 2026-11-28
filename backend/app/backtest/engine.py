@@ -584,7 +584,6 @@ class BacktestEngine:
             evidence.capture_panel(df, prepare, {
                 "instruments": instruments, "historical_shares": historical_shares,
                 "financial_announcements": (financials or {}).get("metrics"),
-                "holder_announcements": (financials or {}).get("holder_metrics"),
             })
         return prepare(df)
 

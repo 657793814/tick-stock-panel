@@ -126,12 +126,37 @@ export interface CapabilitiesResponse {
 }
 
 // ===== Financials =====
+/**
+ * 财务同步的实时进度(服务端同步线程上报)。
+ * done/total 为该阶段已处理/应处理标的数; 0/0 表示该动作无法细分数量
+ * (如扶摇"预取三表"), 前端显示不确定态而不是假装有进度。
+ */
+export interface FinancialSyncProgress {
+  /** 当前同步的表 */
+  table: string | null
+  table_index: number
+  table_total: number
+  /** init / backfill(补新标的历史) / fetch(拉最新期) / merge / write / done */
+  phase: string
+  /** 面向用户的当前动作, 如「拉取最新报告期 1200/5400 只」 */
+  message: string
+  done: number
+  total: number
+  /** 整体进度 0-100, 服务端保证单调不减 */
+  pct: number
+  indeterminate: boolean
+  started_at: string
+  updated_at: string
+}
+
 export interface FinancialStatus {
   available: boolean
   tables: Record<string, { rows: number; symbols: number }>
   last_sync: Record<string, string>
   /** 服务端是否正在同步(手动触发)——驱动"同步中"UI 并防重复点击 */
   syncing?: boolean
+  /** 同步中当前表/阶段/已处理标的; 未同步时为 null */
+  progress?: FinancialSyncProgress | null
 }
 
 export interface FinancialMetricRecord {
@@ -888,31 +913,6 @@ export interface NewsStatus {
   cache_ttl_days: number
   message: string
 }
-
-// ===== XTick 专用能力 (非路由数据集) =====
-export type XTickState =
-  | 'ok' | 'no_data' | 'source_unavailable' | 'upstream_error' | 'invalid_request'
-
-export interface XTickPayload<T> {
-  state: XTickState
-  kind: string
-  message: string | null
-  data: T | null
-  cached: boolean
-  cache_ttl_seconds: number
-}
-
-export interface XTickStatus {
-  source: string
-  /** 页面展示名 (与 plugin.yaml display_name 一致) */
-  display_name?: string
-  available: boolean
-  cache_ttl_days: number
-  message: string
-}
-
-export type XTickRow = Record<string, unknown>
-export type XTickData = { items: XTickRow[] } | XTickRow
 
 // ===== 东方财富日频事件 (龙虎榜 / 融资融券) =====
 export interface EastmoneyTableStatus {
@@ -2607,7 +2607,6 @@ export type ProviderField =
   | 'depth5_data_provider'
   | 'realtime_data_provider'
   | 'financial_data_provider'
-  | 'shares_data_provider'
   | 'moneyflow_data_provider'
   | 'lhb_data_provider'
   | 'margin_data_provider'
@@ -2847,8 +2846,6 @@ export interface Preferences {
   depth5_data_provider?: string
   realtime_data_provider?: string
   financial_data_provider?: string
-  /** 股本表 (financial 数据集五表之一: metrics/income/balance_sheet/cash_flow/shares) 生效源; 默认 tickflow */
-  shares_data_provider?: string
   /** 事件类能力 (tf_provides=False): TickFlow 不提供, 默认 eastmoney */
   moneyflow_data_provider?: string
   lhb_data_provider?: string
@@ -4969,12 +4966,6 @@ export const api = {
       `/api/financials/sync/${table}`, { method: 'POST' },
     ),
 
-  /** 股东结构同步 (XTick): 逐股拉取十大股东/流通股东/股东户数, 后台执行。 */
-  holderMetricsSync: () =>
-    request<{ status: string; message?: string }>(
-      '/api/financials/sync/holder-metrics', { method: 'POST' },
-    ),
-
   /** AI 分析报告 CRUD */
   financialReportsList: () =>
     request<{ reports: AiFinancialReport[] }>('/api/financials/reports'),
@@ -5151,15 +5142,6 @@ export const api = {
     request<NewsPayload<{ items: NewsTimelineItem[]; has_more: boolean; offset: string | null }>>(
       `/api/news/stock/timeline${newsQuery(params)}`,
     ),
-
-  // ===== XTick 专用能力 (XTick 插件, 非路由数据集) =====
-  xtickStatus: () => request<XTickStatus>('/api/xtick/status'),
-  xtickData: (
-    kind: string,
-    params: Record<string, string | number | boolean | null | undefined> = {},
-  ) => request<XTickPayload<XTickData>>(
-    `/api/xtick/data/${encodeURIComponent(kind)}${newsQuery(params)}`,
-  ),
 
   // ===== 东方财富日频事件 (龙虎榜 / 融资融券) =====
   eastmoneyStatus: () => request<EastmoneyStatus>('/api/eastmoney/status'),

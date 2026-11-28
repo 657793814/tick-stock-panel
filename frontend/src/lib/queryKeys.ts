@@ -191,11 +191,6 @@ export const QK = {
   newsTimeline:         (thscode: string, offset: string, size?: number) =>
                           ['news-timeline', thscode, offset, size ?? 0] as const,
 
-  // XTick 专用能力
-  xtickStatus:          ['xtick-status'] as const,
-  xtickData:            (kind: string, params: Record<string, string | number | boolean | undefined>) =>
-                          ['xtick-data', kind, params] as const,
-
   // 东方财富日频事件 (龙虎榜/融资融券)
   eastmoneyStatus:      ['eastmoney-status'] as const,
   eastmoneyData:        (table: string, params: Record<string, string | number | undefined>) =>

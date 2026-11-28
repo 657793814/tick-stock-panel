@@ -417,13 +417,6 @@ def get_financial_provider() -> str:
     return _validated_provider(provider, "financial_data_provider")
 
 
-def get_shares_data_provider() -> str:
-    # 股本表是 financial 数据集的五表子集: shares 独立路由, 默认源同为 tickflow
-    # (TickFlow 财务 API 提供 shares, 需 Expert 档)。非法/未注册源经 getter 回退 tickflow。
-    provider = str(load().get("shares_data_provider", "tickflow") or "tickflow").lower()
-    return _validated_provider(provider, "shares_data_provider")
-
-
 # ---- 事件类能力 (tf_provides=False): TickFlow 不提供, 默认/回退源为 eastmoney ----
 
 _EVENT_DEFAULT_PROVIDER = "eastmoney"

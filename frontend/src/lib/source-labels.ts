@@ -2,7 +2,7 @@
  * 数据来源展示名 —— 一套命名口径, 供扩展页 / 板块页 / 轮动卡共用。
  *
  * 两个来源:
- * 1. 插件 id (`fuyao` / `eastmoney` / `tencent` / `xtick` ...) 的展示名,
+ * 1. 插件 id (`fuyao` / `eastmoney` / `tencent` ...) 的展示名,
  *    与各插件 plugin.yaml 的 display_name 保持一致 (这里只做前端兜底,
  *    设置页仍以接口返回的 display_name 为准)。
  * 2. 扩展表的拉取地址 (pull.url) 反查上游名称 —— 概念/行业这类数据,
@@ -15,8 +15,8 @@ export const PROVIDER_LABELS: Record<string, string> = {
   tickflow: 'TickFlow',
   fuyao: '同花顺',
   tencent: '腾讯行情',
+  sina: '新浪财经',
   eastmoney: '东方财富',
-  xtick: 'XTick',
   tdxquant: 'TdxQuant',
 }
 
@@ -25,7 +25,8 @@ const HOST_LABELS: { host: string; label: string }[] = [
   { host: 'fuyao.aicubes.cn', label: '同花顺' },
   { host: 'eastmoney.com', label: '东方财富' },
   { host: 'gtimg.cn', label: '腾讯行情' },
-  { host: 'xtick.top', label: 'XTick' },
+  { host: 'sinajs.cn', label: '新浪财经' },
+  { host: 'sina.com.cn', label: '新浪财经' },
   { host: 'tickflow.org', label: 'TickFlow' },
   { host: 'shy313.com', label: '自维护种子源' },
 ]

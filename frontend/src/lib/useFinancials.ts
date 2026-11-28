@@ -15,8 +15,9 @@ export function useFinancialStatus() {
     queryKey: FINANCIAL_QK.status,
     queryFn: () => api.financialStatus(),
     staleTime: 60_000,
-    // 同步进行中时每 3s 轮询,及时反映表数变化与同步完成;空闲时不轮询。
-    refetchInterval: (query) => (query.state.data?.syncing ? 3_000 : false),
+    // 同步进行中时每 2s 轮询: 服务端逐批上报进度, 2s 足够让进度条与当前动作
+    // 看起来是连续的; 空闲时不轮询。
+    refetchInterval: (query) => (query.state.data?.syncing ? 2_000 : false),
   })
 }
 

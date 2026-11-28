@@ -202,6 +202,25 @@ def test_snapshot_requires_announce_date(tmp_path: Path):
     assert load_fundamental_snapshot(tmp_path) is None
 
 
+def test_snapshot_tolerates_missing_derived_columns(tmp_path: Path):
+    """TickFlow 源/历史 parquet 无扶摇派生列时, 补 null 而不是整表判废。"""
+    out = tmp_path / "financials" / "metrics"
+    out.mkdir(parents=True)
+    pl.DataFrame({
+        "symbol": ["600000.SH"],
+        "announce_date": ["2026-04-02"],
+        "roe": [10.0],
+        "bps": [5.0],
+    }).write_parquet(out / "part.parquet")
+
+    snap = load_fundamental_snapshot(tmp_path)
+    assert snap is not None
+    assert "rd_ratio" in snap.columns
+    assert snap["rd_ratio"].null_count() == 1
+    # 已有列照常保留, 新因子与其他因子共存
+    assert snap["roe"][0] == 10.0
+
+
 def test_fundamental_factor_names_are_catalogued():
     from app.backtest.factor import FACTOR_COLUMNS
 

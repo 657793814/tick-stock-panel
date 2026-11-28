@@ -1,13 +1,12 @@
-"""财务/股东/事件因子: 基于本地快照的点时 (point-in-time) 无未来函数接入。
+"""财务/事件因子: 基于本地快照的点时 (point-in-time) 无未来函数接入。
 
 数据契约:
 - 输入为 ``data/financials/{table}/part.parquet``; ``metrics`` 每行一份报告期
-  财务指标, ``holder_metrics`` 每行一个报告期的股东结构聚合 (见
-  ``plugins/xtick/holders.py``), ``lhb_metrics`` / ``margin_metrics`` 每行一个
+  财务指标, ``lhb_metrics`` / ``margin_metrics`` 每行一个
   (标的, 交易日) 的龙虎榜/两融事件 (见 ``services/eastmoney_sync.py``);
 - ``announce_date`` 是公告日 (日频表即交易日)。因子只在 **严格晚于公告日的交易日**
   才有值 (公告多在盘后发布, 保守取 T+1 生效), 此前保持 null;
-- 报告期表 (metrics/holder_metrics) 按 (symbol, period_end) 累积, 生效后前向填充
+- 报告期表 (metrics) 按 (symbol, period_end) 累积, 生效后前向填充
   到下一期; 日频表 (lhb_metrics/margin_metrics) 只按交易日精确对齐, **不前向填充**
   —— 龙虎榜"没上榜"与"沿用上次上榜"是两件事;
 - 无数据的标的/日期一律为 null, 绝不填 0 (填 0 会污染截面排名,
@@ -48,13 +47,13 @@ FUNDAMENTAL_FACTORS: dict[str, dict[str, Any]] = {
     "revenue_yoy_latest": {"table": "metrics", "column": "revenue_yoy", "price_ratio": False},
     "net_income_yoy_latest": {"table": "metrics", "column": "net_income_yoy", "price_ratio": False},
     "debt_ratio_latest": {"table": "metrics", "column": "debt_to_asset_ratio", "price_ratio": False},
-    # --- 股东结构 (XTick holder_metrics, 季报/临时公告口径) ---
-    "holder_num": {"table": "holder_metrics", "column": "holder_num", "price_ratio": False},
-    "holder_num_chg": {"table": "holder_metrics", "column": "holder_num_chg", "price_ratio": False},
-    "top10_hold_ratio": {"table": "holder_metrics", "column": "top10_ratio", "price_ratio": False},
-    "top10_flow_ratio": {"table": "holder_metrics", "column": "flow_ratio", "price_ratio": False},
-    "top10_hhi": {"table": "holder_metrics", "column": "top10_hhi", "price_ratio": False},
-    "top10_new_count": {"table": "holder_metrics", "column": "top10_new_count", "price_ratio": False},
+    # --- 财务报表派生因子 (同花顺三表 canonical 列计算; 其他源缺列时按 null) ---
+    "rd_ratio_latest": {"table": "metrics", "column": "rd_ratio", "price_ratio": False},
+    "operating_margin_latest": {"table": "metrics", "column": "operating_margin", "price_ratio": False},
+    "cash_asset_ratio_latest": {"table": "metrics", "column": "cash_asset_ratio", "price_ratio": False},
+    "receivable_asset_ratio_latest": {"table": "metrics", "column": "receivable_asset_ratio", "price_ratio": False},
+    "ocf_to_net_income_latest": {"table": "metrics", "column": "ocf_to_net_income", "price_ratio": False},
+    "capex_to_revenue_latest": {"table": "metrics", "column": "capex_to_revenue", "price_ratio": False},
     # --- 龙虎榜 (东方财富 lhb_metrics, 日频; 未上榜按 0 处理) ---
     "lhb_net_ratio": {
         "table": "lhb_metrics", "column": "lhb_net_ratio", "price_ratio": False,
@@ -106,7 +105,6 @@ def _fill_value(name: str) -> float | None:
 
 _TABLE_SYNC_HINTS = {
     "metrics": "请先在 数据 → 财务同步 拉取财务数据",
-    "holder_metrics": "请先在 /xtick 页「股东结构」同步股东数据",
     "lhb_metrics": "请先在 /eastmoney 页同步龙虎榜",
     "margin_metrics": "请先在 /eastmoney 页同步融资融券",
 }
@@ -157,10 +155,18 @@ def load_fundamental_snapshot(
         for name, spec in FUNDAMENTAL_FACTORS.items()
         if _table_of(name) == table
     }
-    needed = {"symbol", "announce_date"} | columns
-    if not needed.issubset(frame.columns):
-        logger.warning("%s 因子快照缺少列: %s", table, sorted(needed - set(frame.columns)))
+    if not {"symbol", "announce_date"}.issubset(frame.columns):
+        logger.warning("%s 因子快照缺少必要列: symbol/announce_date", table)
         return None
+    # 派生因子列(如扶摇 rd_ratio)在 TickFlow 源/历史 parquet 中可能不存在:
+    # 补成 null 列而不是整表判废, 让其他因子照常可用, 缺失因子走 null 门控。
+    missing = sorted(columns - set(frame.columns))
+    if missing:
+        logger.info("%s 因子快照缺少可选列(按 null 处理): %s", table, missing)
+        frame = frame.with_columns([
+            pl.lit(None, dtype=pl.Float64).alias(name) for name in missing
+        ])
+    needed = {"symbol", "announce_date"} | columns
     snapshot = (
         frame.select(sorted(needed))
         .filter(
@@ -268,7 +274,7 @@ def attach_fundamental_factors(
     snapshot: Any,
     names: Any,
 ) -> pl.DataFrame:
-    """把财务/股东/事件因子列按公告日门控地并入日频面板。
+    """把财务/事件因子列按公告日门控地并入日频面板。
 
     - snapshot 可以是单表 DataFrame (视为 metrics) 或多表 {table: DataFrame};
       某张表缺失时对应因子产出全 null 列, 保持面板形状;
@@ -386,7 +392,7 @@ def build_fundamental_matrices(
     snapshot: Any,
     names: Any,
 ) -> dict[str, np.ndarray]:
-    """为 MarketDataMatrix 构建财务/股东/事件因子 TxN float32 字段。
+    """为 MarketDataMatrix 构建财务/事件因子 TxN float32 字段。
 
     与 attach_fundamental_factors 同一口径: 报告期表在公告日次一交易日起前向填充,
     日频事件表只在次一交易日生效; 无数据为 NaN。
@@ -460,7 +466,7 @@ def build_fundamental_matrices(
 def attach_matrix_fundamental_fields(
     market: Any, data_dir: Path | None, names: Any, *, evidence=None
 ) -> Any:
-    """把财务/股东因子作为 matrix fields 附加到 (frozen) MarketDataMatrix 副本。"""
+    """把财务/事件因子作为 matrix fields 附加到 (frozen) MarketDataMatrix 副本。"""
     import dataclasses
 
     requested = _requested(names)
@@ -470,8 +476,6 @@ def attach_matrix_fundamental_fields(
     if evidence is not None:
         if "metrics" in snapshots:
             evidence.record_frame("financial_announcements", snapshots["metrics"])
-        if "holder_metrics" in snapshots:
-            evidence.record_frame("holder_announcements", snapshots["holder_metrics"])
         if "lhb_metrics" in snapshots:
             evidence.record_frame("lhb_events", snapshots["lhb_metrics"])
         if "margin_metrics" in snapshots:

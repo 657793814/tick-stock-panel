@@ -226,6 +226,14 @@ balance_sheet 是资产、在 shares 是股本),无法分别映射,需要上游�
 但切换生效源后**不再拉取的表不会自动清空**,旧数据会保留到被新数据覆盖。
 声明了 financial 但上游某表无数据时返回空即可,已有存量靠合并写入保留。
 
+内置同花顺源在 `metrics` 表额外派生 6 列供回测因子使用(基于三表同报告期
+canonical 列计算,分母为 0/空则不产值): `rd_ratio`(研发费用率) /
+`operating_margin`(营业利润率) / `cash_asset_ratio`(货币资金占比) /
+`receivable_asset_ratio`(应收账款占比) / `ocf_to_net_income`(净现比) /
+`capex_to_revenue`(资本开支率)。这些是可选列:其他源或历史 parquet 缺列时
+按 null 门控,不影响既有财务因子。三表同步走上游批量端点(单请求最多 10 只,
+失败回退逐标的),全市场同步请求数降为逐股模式的 1/10。
+
 ## 请求约定
 
 - `daily` / `adj_factor` 会按 `batch` 切分 symbols。

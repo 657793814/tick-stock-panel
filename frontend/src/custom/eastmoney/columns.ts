@@ -4,7 +4,7 @@
  * 列名来自 data/financials/{lhb_metrics,margin_metrics}/part.parquet
  * (见 services/eastmoney_sync.py + plugins/eastmoney/client.py):
  * 金额单位元, `*_ratio` 为百分数 (55.3 表示 55.3%), `announce_date` 是交易日。
- * 与 XTick 列规范同源, 复用 lib/field-labels 的词典与格式化, 不另起一套文案。
+ * 复用 lib/field-labels 的词典与格式化, 不另起一套文案。
  */
 import { fieldSpec, type FieldSpec } from '@/lib/field-labels'
 

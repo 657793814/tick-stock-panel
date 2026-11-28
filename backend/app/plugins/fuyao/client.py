@@ -20,6 +20,7 @@ logger = logging.getLogger(__name__)
 
 BASE_URL = "https://fuyao.aicubes.cn"
 HISTORICAL_BATCH_LIMIT = 10
+FINANCIAL_BATCH_LIMIT = 10  # 财务报表批量端点单次上限 (官方文档: 最多 10 个 thscode)
 
 # 单页 6000 覆盖全市场(实测 ~5600 含北交所, 2026-08 服务端不截断 limit=6000),
 # 一次请求拉完; 分页循环兜底未来标的扩容或服务端改为截断的场景。
@@ -249,6 +250,50 @@ class FuyaoClient:
         )
         rows = data.get("item")
         return rows if isinstance(rows, list) else []
+
+    def financial_statements_batch(
+        self, stmt: str, thscodes: list[str], limit: int = 1
+    ) -> dict[str, list[dict]]:
+        """多标的财务报表批量查询, 单次最多 10 个代码 (官方文档 `*-batch` 端点)。
+
+        所有标的共用报告期季度口径与取数模式; 本次只用 limit 最近 N 期(默认 1)。
+        返回 {thscode: [原始行, ...]}; 合法空组保留空列表, 未知/类型不符代码省略。
+        分组异常(未知/重复代码、记录非 dict)直接抛错, 防止把错标的的报表写入本地。
+        """
+        endpoint = self._STATEMENT_ENDPOINTS.get(stmt)
+        if endpoint is None:
+            raise FuyaoError(f"未知财务报表类型: {stmt}")
+        codes = list(dict.fromkeys(thscodes))
+        if not codes:
+            return {}
+        if len(thscodes) > FINANCIAL_BATCH_LIMIT:
+            raise FuyaoError(f"批量财务报表每次最多{FINANCIAL_BATCH_LIMIT}个代码")
+        data = self._get(
+            f"/api/a-share/financials/{endpoint}-batch",
+            {
+                "thscodes": ",".join(codes),
+                "period": "quarterly",
+                "limit": max(1, min(20, limit)),
+            },
+        )
+        groups = data.get("item")
+        if not isinstance(groups, list):
+            raise FuyaoError("批量财务报表缺少有效分组")
+        wanted = set(codes)
+        out: dict[str, list[dict]] = {}
+        for group in groups:
+            if not isinstance(group, dict):
+                raise FuyaoError("批量财务报表分组格式异常")
+            symbol, rows = group.get("thscode"), group.get("item")
+            if not isinstance(symbol, str) or symbol not in wanted or symbol in out:
+                raise FuyaoError("批量财务报表返回未知或重复分组")
+            if not isinstance(rows, list):
+                raise FuyaoError(f"批量财务报表分组记录无效: {symbol}")
+            for row in rows:
+                if not isinstance(row, dict):
+                    raise FuyaoError(f"批量财务报表记录格式异常: {symbol}")
+            out[symbol] = rows
+        return out
 
     def financial_indicators(self, thscode: str, report: str) -> list[dict]:
         """单标的单报告期财务指标(report 格式 yyyy-N, N=1..4 对应一季报..年报)。

@@ -9,10 +9,11 @@ import { useFinancialStatus, useFinancialSync } from '@/lib/useFinancials'
 import { StockFinancialSearch } from '@/components/financials/StockFinancialSearch'
 import { StockFinancialDetail } from '@/components/financials/StockFinancialDetail'
 import { ReportHistoryPanel } from '@/components/financials/ReportHistoryPanel'
+import { FinancialSyncProgressCard } from '@/components/data/FinancialSyncProgress'
 import { LastStockChip } from '@/components/LastStockChip'
 import { useLastStock } from '@/lib/useLastStock'
 import { useMarket, marketLabel } from '@/lib/market'
-import { fmtBigNum, formatDuration } from '@/lib/format'
+import { fmtBigNum } from '@/lib/format'
 import { toast } from '@/components/Toast'
 
 const TABLE_LABELS: Record<string, string> = {
@@ -179,12 +180,21 @@ export function Financials() {
   const tables = status?.tables ?? {}
   const available = status?.available ?? false
   const lastSync = status?.last_sync ?? {}
-  // 本次同步进度: 仅当 syncStartedAt 存在且 syncing 时, 按 last_sync 时间戳判断
+  // 本次同步的两种形态 (全量 / 单表), 由本地点击时记录; 服务端进度到齐后
+  // 以它为准, 本地记录只用于「是否需要显示等待态」这类兜底判断。
   const isFullSync = syncing && syncStartedAt && !syncSingleTable  // 全量同步
   const isSingleSync = syncing && syncStartedAt && !!syncSingleTable  // 单表同步
   const TABLE_ORDER = ['metrics', 'income', 'balance_sheet', 'cash_flow', 'shares'] as const
+  // 服务端上报的实时进度 (当前表/阶段/已处理标的); 未同步时为 null。
+  const progress = status?.progress ?? null
   const tableDoneThisRound = (key: string): boolean => {
-    if (!syncStartedAt || !syncing) return false
+    if (!syncing) return false
+    // 服务端「第几张表」比时间戳可靠: 中途刷新页面也能正确标出已完成/待同步
+    const idx = TABLE_ORDER.indexOf(key as (typeof TABLE_ORDER)[number])
+    if (progress && progress.table_total > 1 && idx >= 0 && idx !== progress.table_index) {
+      return idx < progress.table_index
+    }
+    if (!syncStartedAt) return false
     // 单表同步: 只判断这一张表是否完成
     if (syncSingleTable && key !== syncSingleTable) return false
     const ls = lastSync[key]
@@ -192,25 +202,39 @@ export function Financials() {
     return new Date(ls).getTime() >= syncStartedAt
   }
   // 当前正在同步的表:
-  // 全量同步 → 第一个未完成的; 单表同步 → 那张表(未完成时)
-  const currentSyncingTable = syncing && syncStartedAt
-    ? (syncSingleTable
-        ? (tableDoneThisRound(syncSingleTable) ? null : syncSingleTable)
-        : TABLE_ORDER.find(t => !tableDoneThisRound(t)) ?? null)
+  // 优先取服务端进度; 没有进度时退回「全量同步 → 第一个未完成的」推断
+  const currentSyncingTable = syncing
+    ? (progress?.table
+        ?? (syncStartedAt
+          ? (syncSingleTable
+              ? (tableDoneThisRound(syncSingleTable) ? null : syncSingleTable)
+              : TABLE_ORDER.find(t => !tableDoneThisRound(t)) ?? null)
+          : null))
     : null
   const syncedCount = TABLE_ORDER.filter(t => tableDoneThisRound(t)).length
   // 卡片三态: 仅全量同步时未轮到的表显示"等待"; 单表同步时其他表保持原样
-  const isWaitingTable = (key: string): boolean =>
-    !!isFullSync && !tableDoneThisRound(key) && currentSyncingTable !== key
+  const isWaitingTable = (key: string): boolean => {
+    if (!syncing) return false
+    const idx = TABLE_ORDER.indexOf(key as (typeof TABLE_ORDER)[number])
+    if (progress && progress.table_total > 1 && idx >= 0) {
+      return idx > progress.table_index
+    }
+    return !!isFullSync && !tableDoneThisRound(key) && currentSyncingTable !== key
+  }
 
-  // 同步耗时(ms): 自本次同步开始 (syncStartedAt) 至当前; 用于进度/时间展示。
-  const syncElapsedMs = syncing && syncStartedAt ? Date.now() - syncStartedAt : 0
-  // 当前正在拉取的动作描述: 明确告诉用户此刻在同步哪张表/到哪了, 而不是笼统的"正在拉取"。
+  // 当前正在拉取的动作描述: 优先用服务端消息 (含已处理标的数), 明确告诉用户
+  // 此刻在同步哪张表/哪一步, 而不是笼统的"正在拉取"。
   const currentSyncLabel = currentSyncingTable
     ? (TABLE_LABELS[currentSyncingTable] ?? currentSyncingTable)
     : ''
   const describeSync = (): string => {
-    if (!syncing || !syncStartedAt) return ''
+    if (!syncing) return ''
+    if (progress?.message) {
+      return currentSyncLabel
+        ? `${currentSyncLabel} · ${progress.message}`
+        : progress.message
+    }
+    if (!syncStartedAt) return '正在同步…'
     if (currentSyncingTable) {
       if (isSingleSync) return `正在同步「${currentSyncLabel}」…`
       return `正在同步财务表，当前「${currentSyncLabel}」，已同步 ${syncedCount}/${TABLE_ORDER.length}…`
@@ -229,11 +253,13 @@ export function Financials() {
             {syncing && (
               <span className="text-xs text-accent/80 flex items-center gap-1.5">
                 <Loader2 className="w-3 h-3 animate-spin" />
-                {isFullSync
-                  ? `已同步 ${syncedCount}/${TABLE_ORDER.length} 张表…`
-                  : isSingleSync
-                    ? `同步${TABLE_LABELS[syncSingleTable!] ?? syncSingleTable}…`
-                    : '同步中…'}
+                {progress
+                  ? `${progress.pct}% · 第 ${progress.table_index + 1}/${progress.table_total} 张表`
+                  : isFullSync
+                    ? `已同步 ${syncedCount}/${TABLE_ORDER.length} 张表…`
+                    : isSingleSync
+                      ? `同步${TABLE_LABELS[syncSingleTable!] ?? syncSingleTable}…`
+                      : '同步中…'}
               </span>
             )}
             <button
@@ -253,17 +279,14 @@ export function Financials() {
 
       <div className="px-3 sm:px-8 py-6 space-y-6 max-w-7xl">
         {syncing && (
-          <div className="flex items-center gap-2 rounded-card border border-accent/30 bg-accent/[0.06] px-3 py-2 text-xs text-accent">
-            <Loader2 className="h-3.5 w-3.5 animate-spin shrink-0" />
-            <span className="min-w-0">
-              {describeSync()}
-              {syncElapsedMs > 0 && (
-                <span className="ml-2 font-medium text-muted/80">
-                  耗时 {formatDuration(Math.floor(syncElapsedMs / 1000))}
-                </span>
-              )}
-            </span>
-          </div>
+          progress ? (
+            <FinancialSyncProgressCard progress={progress} labels={TABLE_LABELS} />
+          ) : (
+            <div className="flex items-center gap-2 rounded-card border border-accent/30 bg-accent/[0.06] px-3 py-2 text-xs text-accent">
+              <Loader2 className="h-3.5 w-3.5 animate-spin shrink-0" />
+              <span className="min-w-0">{describeSync()}</span>
+            </div>
+          )
         )}
 
         {/* 同步状态卡片 —— 始终显示,反映本地财务数据概况。

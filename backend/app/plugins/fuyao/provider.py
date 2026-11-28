@@ -36,6 +36,7 @@ from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
+from typing import ClassVar
 
 import polars as pl
 import pyarrow.parquet as pq
@@ -45,6 +46,7 @@ from app.data_providers.normalizer import DAILY_COLS, normalize_daily
 from app.indicators.pipeline import filter_halt_days
 from app.plugins.fuyao import client as fuyao_client
 from app.plugins.fuyao.client import (
+    FINANCIAL_BATCH_LIMIT,
     HISTORICAL_BATCH_LIMIT,
     FuyaoClient,
     FuyaoError,
@@ -956,12 +958,33 @@ class FuyaoProvider:
         "operating_cash_flow_net_divide_income": "operating_cash_to_revenue",
         "inventory_turnover_ratio": "inventory_turnover",
     }
+    # 派生财务因子: 由同花顺三大报表 canonical 列计算, 与指标接口互补。
+    # 每项 = (分子列, 分母列, 倍率); 分母为空或 0 时不产值 (绝不填 0 污染截面)。
+    _DERIVED_METRIC_FIELDS: ClassVar[dict[str, tuple[str, str, float]]] = {
+        "rd_ratio": ("rd_expense", "revenue", 100.0),          # 研发费用率 %
+        "operating_margin": ("operating_profit", "revenue", 100.0),  # 营业利润率 %
+        "cash_asset_ratio": ("cash_and_equivalents", "total_assets", 100.0),  # 货币资金占比 %
+        "receivable_asset_ratio": ("accounts_receivable", "total_assets", 100.0),  # 应收占比 %
+        "ocf_to_net_income": ("net_operating_cash_flow", "net_income", 1.0),  # 净现比
+        "capex_to_revenue": ("capex", "revenue", 100.0),      # 资本开支率 %
+    }
+
+    def _canonical_statement(self, stmt: str, raw: dict) -> dict:
+        """报表原始行 → canonical 数值列 (与落盘表同一字段映射)。"""
+        field_map = {
+            "income": self._INCOME_FIELD_MAP,
+            "balance_sheet": self._BALANCE_FIELD_MAP,
+            "cash_flow": self._CASHFLOW_FIELD_MAP,
+        }[stmt]
+        return {dst: _to_float(raw.get(src)) for src, dst in field_map.items()}
 
     def get_financials(
         self,
         table: str,
         symbols: list[str],
         latest_only: bool = True,
+        *,
+        on_progress: Callable[[int, int, str], None] | None = None,
     ) -> pl.DataFrame:
         """拉取财务数据, 映射为 canonical 列(symbol/period_end/announce_date/指标)。
 
@@ -969,21 +992,86 @@ class FuyaoProvider:
         - metrics: 指标接口为单股单期, 恒只拉最新一期(bps 由估值快照 pb_mrq 反推,
           eps_basic 顺带取自利润表); 历史各期建议切回 TickFlow 同步补齐 —
           报告期合并写入会让两源数据共存, 互不覆盖;
-        - shares: 扶摇无股本接口, 恒返回空(已有存量靠合并写入保留)。
+        - shares: 扶摇无股本接口, 显式委托新浪财经股本历史 (能力互补, 非请求失败回退)。
+
+        on_progress: 可选进度回调 (已处理, 总数, 动作描述)。全市场逐只拉取很慢,
+        逐批/逐只上报让前端能看到拉到哪一步, 而不是只看转圈。
         """
         if table == "shares":
-            logger.info("扶摇无股本接口, shares 表跳过 (已有数据保留)")
-            return pl.DataFrame()
+            # 能力互补: 同花顺财务三表/指标仍由本源提供; 股本由新浪 F10 历史页补齐。
+            # 不是失败后的跨源静默回退 — 日志与 plugin.yaml 均明确标注。
+            from app.plugins.sina.provider import SinaProvider
+
+            logger.info("同花顺无股本接口, shares 表由新浪财经补齐")
+            sina = SinaProvider()
+            try:
+                return sina.get_financials(
+                    "shares", symbols, latest_only=latest_only, on_progress=on_progress
+                )
+            except ProviderRequestError as exc:
+                raise ProviderRequestError(f"新浪股本补齐失败: {exc}") from None
+            finally:
+                sina.close()
         if table in _STATEMENT_ENDPOINTS:
             field_map = {
                 "income": self._INCOME_FIELD_MAP,
                 "balance_sheet": self._BALANCE_FIELD_MAP,
                 "cash_flow": self._CASHFLOW_FIELD_MAP,
             }[table]
-            return self._financial_statements(table, field_map, symbols, latest_only)
+            return self._financial_statements(
+                table, field_map, symbols, latest_only, on_progress
+            )
         if table == "metrics":
-            return self._financial_metrics(symbols)
+            return self._financial_metrics(symbols, on_progress)
         return pl.DataFrame()
+
+    def _fetch_statement_rows(
+        self,
+        stmt: str,
+        symbols: list[str],
+        limit: int,
+        on_progress: Callable[[int, int, str], None] | None = None,
+    ) -> dict[str, list[dict]]:
+        """批量拉取报表行, 返回 {thscode: [原始行]}。
+
+        官方 `*-batch` 端点每次最多 10 只且所有标的共用报告期/取数模式, 与本项目
+        财务同步口径一致 → 一次请求替代 10 次单标的请求。批量失败(如目录含未知
+        资产类型、上游临时限频)时回退逐标的接口, 不让一只坏标的毁掉整批数据。
+        """
+        client = self._get_client()
+        batch_fn = getattr(client, "financial_statements_batch", None)
+        out: dict[str, list[dict]] = {}
+        failed: list[str] = list(symbols)
+        if batch_fn is not None:
+            failed = []
+            for start in range(0, len(symbols), FINANCIAL_BATCH_LIMIT):
+                chunk = symbols[start : start + FINANCIAL_BATCH_LIMIT]
+                if start:
+                    time.sleep(_HIST_INTERVAL_S)
+                try:
+                    groups = batch_fn(stmt, chunk, limit=limit)
+                except FuyaoError as e:
+                    logger.warning("扶摇财务 %s 批量失败(%d 只), 回退单标的: %s", stmt, len(chunk), e)
+                    failed.extend(chunk)
+                    if on_progress is not None:
+                        on_progress(
+                            min(start + len(chunk), len(symbols)), len(symbols), ""
+                        )
+                    continue
+                # 合法空组(未披露)保留空列表; 上游省略的标的回退单标的补查,
+                # 避免把"整批里没出现"误当作"该标的无数据"。
+                out.update(groups)
+                failed.extend(sym for sym in chunk if sym not in groups)
+                if on_progress is not None:
+                    on_progress(min(start + len(chunk), len(symbols)), len(symbols), "")
+        for i, sym in enumerate(failed):
+            if i:
+                time.sleep(_HIST_INTERVAL_S)
+            try:
+                out[sym] = client.financial_statements(stmt, sym, limit=limit)
+            except FuyaoError as e:
+                logger.warning("扶摇财务 %s %s 失败: %s", stmt, sym, e)
+        return out
 
     def _financial_statements(
         self,
@@ -991,19 +1079,13 @@ class FuyaoProvider:
         field_map: dict[str, str],
         symbols: list[str],
         latest_only: bool,
+        on_progress: Callable[[int, int, str], None] | None = None,
     ) -> pl.DataFrame:
-        client = self._get_client()
         limit = 1 if latest_only else _FINANCIAL_HISTORY_PERIODS
+        rows_by_symbol = self._fetch_statement_rows(stmt, symbols, limit, on_progress)
         rows_out: list[dict] = []
-        for i, sym in enumerate(symbols):
-            if i:
-                time.sleep(_HIST_INTERVAL_S)
-            try:
-                rows = client.financial_statements(stmt, sym, limit=limit)
-            except FuyaoError as e:
-                logger.warning("扶摇财务 %s %s 失败: %s", stmt, sym, e)
-                continue
-            for r in rows:
+        for sym in symbols:
+            for r in rows_by_symbol.get(sym, []):
                 row: dict = {
                     "symbol": sym,
                     "period_end": _iso_of_ms(r.get("period_end_ms")),
@@ -1020,25 +1102,41 @@ class FuyaoProvider:
         # 推断成 Null 列, 后续数值 append 失败 → 全量扫描推断
         return pl.DataFrame(rows_out, infer_schema_length=None) if rows_out else pl.DataFrame()
 
-    def _financial_metrics(self, symbols: list[str]) -> pl.DataFrame:
+    def _financial_metrics(
+        self,
+        symbols: list[str],
+        on_progress: Callable[[int, int, str], None] | None = None,
+    ) -> pl.DataFrame:
+        """指标表: 三表预取 + 逐只指标查询。
+
+        预取三表按批(10 只/请求)很快但没有细粒度数量可报, 上报 (0, 0, 动作名)
+        让前端显示不确定态; 逐只取指标是全市场同步里最慢的一段, 按标的计数上报。
+        """
         client = self._get_client()
-        # 指标接口按 report(yyyy-N) 单期查询 → 先用利润表 limit=1 反查每股最新披露期
-        latest: dict[str, dict] = {}
-        for i, sym in enumerate(symbols):
-            if i:
-                time.sleep(_HIST_INTERVAL_S)
-            try:
-                rows = client.financial_statements("income", sym, limit=1)
-            except FuyaoError as e:
-                logger.warning("扶摇财务 income %s 失败: %s", sym, e)
-                continue
-            if rows:
-                latest[sym] = rows[0]
+
+        def _stage(label: str) -> None:
+            if on_progress is not None:
+                on_progress(0, 0, label)
+
+        # 指标接口按 report(yyyy-N) 单期查询 → 先用利润表 limit=1 反查每股最新披露期。
+        # 三张报表同时批量拉取最新一期 (每 10 只 1 请求), 供派生因子按同一报告期计算。
+        _stage("预取利润表")
+        income_rows = self._fetch_statement_rows("income", symbols, limit=1)
+        latest: dict[str, dict] = {
+            sym: rows[0] for sym, rows in income_rows.items() if rows
+        }
         if not latest:
             return pl.DataFrame()
+        _stage("预取资产负债表")
+        balance_rows = self._fetch_statement_rows("balance_sheet", sorted(latest), limit=1)
+        _stage("预取现金流量表")
+        cash_rows = self._fetch_statement_rows("cash_flow", sorted(latest), limit=1)
+        _stage("派生每股净资产")
         bps_by_sym = self._derive_bps(sorted(latest))
         rows_out: list[dict] = []
-        for sym, r in latest.items():
+        for i, (sym, r) in enumerate(latest.items()):
+            if on_progress is not None:
+                on_progress(i + 1, len(latest), "逐只取指标")
             quarter = _report_quarter(r.get("fiscal_period"))
             report = f"{r.get('fiscal_year')}-{quarter}" if quarter else None
             row: dict = {
@@ -1048,6 +1146,23 @@ class FuyaoProvider:
                 "eps_basic": _to_float(r.get("basic_eps")),
                 "bps": bps_by_sym.get(sym),
             }
+            # 派生比率: 三表 canonical 列同报告期对齐; 分母缺失/为 0 时不写该键。
+            # 库表同步逐列合并时, 不写的列由旧行/其他源补齐 (不伪造 0)。
+            canonical = {
+                "income": self._canonical_statement("income", r),
+                "balance_sheet": self._canonical_statement(
+                    "balance_sheet", (balance_rows.get(sym) or [{}])[0]
+                ),
+                "cash_flow": self._canonical_statement(
+                    "cash_flow", (cash_rows.get(sym) or [{}])[0]
+                ),
+            }
+            merged = {k: v for frame in canonical.values() for k, v in frame.items()}
+            for name, (num_key, den_key, scale) in self._DERIVED_METRIC_FIELDS.items():
+                numerator = merged.get(num_key)
+                denominator = merged.get(den_key)
+                if numerator is not None and denominator not in (None, 0):
+                    row[name] = numerator / denominator * scale
             if report:
                 try:
                     abilities = client.financial_indicators(sym, report)

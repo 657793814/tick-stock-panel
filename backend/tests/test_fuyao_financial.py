@@ -310,9 +310,204 @@ def test_metrics_skips_symbol_without_income(monkeypatch):
     assert provider.get_financials("metrics", ["600519.SH"]).is_empty()
 
 
-def test_shares_returns_empty(monkeypatch):
+def test_shares_returns_empty_when_sina_has_no_history(monkeypatch):
+    """同花顺自身无股本接口; 委托新浪后若新浪也无历史则为空, 不伪造股本。"""
+    from app.plugins.sina import provider as sina_provider
+
+    class EmptySina:
+        def get_financials(self, table, symbols, latest_only=True, on_progress=None):
+            return pl.DataFrame()
+
+        def close(self):
+            pass
+
+    monkeypatch.setattr(sina_provider, "SinaProvider", EmptySina)
     provider = _provider_with(monkeypatch, _FakeFinClient())
     assert provider.get_financials("shares", ["600519.SH"]).is_empty()
+
+
+# ---- 批量报表端点 (2026-11-28) ----
+
+class _BatchFinClient(_FakeFinClient):
+    """实现 financial_statements_batch 的假客户端, 记录批量与单标的调用。"""
+
+    def __init__(self, groups: dict[str, list[dict]], *, fail_batch: bool = False):
+        super().__init__()
+        self.groups = groups
+        self.fail_batch = fail_batch
+        self.batch_calls: list[tuple] = []
+
+    def financial_statements(self, stmt, thscode, limit=1):
+        self.stmt_calls.append((stmt, thscode, limit))
+        return [dict(r, thscode=thscode) for r in self.groups.get(thscode, [])]
+
+    def financial_statements_batch(self, stmt, thscodes, limit=1):
+        self.batch_calls.append((stmt, tuple(thscodes), limit))
+        if self.fail_batch:
+            raise fc.FuyaoError("code=1003: batch unavailable")
+        return {
+            code: [dict(r, thscode=code) for r in self.groups.get(code, [])]
+            for code in thscodes if code in self.groups
+        }
+
+
+def test_batch_endpoint_used_for_statements(monkeypatch):
+    """多标的走批量端点 (满足 10 只上限), 大幅减少请求数。"""
+    symbols = [f"{600000 + i:06d}.SH" for i in range(12)]
+    fake = _BatchFinClient({sym: [_INCOME_ROW] for sym in symbols})
+    provider = _provider_with(monkeypatch, fake)
+
+    df = provider.get_financials("income", symbols, latest_only=True)
+
+    assert df.height == 12
+    assert [len(call[1]) for call in fake.batch_calls] == [10, 2]
+    assert all(call[2] == 1 for call in fake.batch_calls)
+    assert fake.stmt_calls == []  # 全部命中批量, 无单标的回退
+
+
+def test_batch_failure_falls_back_to_single(monkeypatch):
+    """批量失败时逐标的回退, 不让一只坏标的毁掉整批数据。"""
+    symbols = ["600519.SH", "000001.SZ"]
+    fake = _BatchFinClient({sym: [_INCOME_ROW] for sym in symbols}, fail_batch=True)
+    provider = _provider_with(monkeypatch, fake)
+
+    df = provider.get_financials("income", symbols, latest_only=True)
+
+    assert df.height == 2
+    assert fake.stmt_calls == [("income", sym, 1) for sym in symbols]
+
+
+def test_batch_missing_group_falls_back_to_single(monkeypatch):
+    """上游省略的标的 (未知代码) 单标的补查, 合法空组保留为空。"""
+    symbols = ["600519.SH", "000001.SZ"]
+    fake = _BatchFinClient({"600519.SH": [_INCOME_ROW]})
+    provider = _provider_with(monkeypatch, fake)
+
+    df = provider.get_financials("income", symbols, latest_only=True)
+
+    assert df.height == 1  # 000001.SZ 单标的也无数据
+    assert fake.stmt_calls == [("income", "000001.SZ", 1)]
+
+
+def test_batch_client_validates_groups():
+    """客户端拒绝未知/重复分组, 防止把错标的报表写入本地。"""
+    client = fc.FuyaoClient(api_key="test-key")
+    calls: list[tuple] = []
+
+    class _Transport:
+        def close(self):
+            pass
+
+        def get(self, path, params):
+            calls.append((path, params))
+            class _Resp:
+                status_code = 200
+                @staticmethod
+                def json():
+                    return {"code": 0, "data": {"item": [
+                        {"thscode": "600519.SH", "timestamp": 1, "item": []},
+                        {"thscode": "000858.SZ", "timestamp": None, "item": []},
+                    ]}}
+            return _Resp()
+
+    client._http = _Transport()
+    out = client.financial_statements_batch("income", ["600519.SH", "000858.SZ"], limit=3)
+    assert out == {"600519.SH": [], "000858.SZ": []}
+    assert calls[0][0] == "/api/a-share/financials/income-statements-batch"
+    assert calls[0][1]["thscodes"] == "600519.SH,000858.SZ"
+    assert calls[0][1]["limit"] == 3
+
+    with pytest.raises(fc.FuyaoError, match="最多10"):
+        client.financial_statements_batch("income", [f"{i}.SH" for i in range(11)])
+    client.close()
+
+
+# ---- 派生财务因子 (三表 canonical 列, 2026-11-28) ----
+
+_BALANCE_ROW = {
+    "period_end_ms": 1782748800000,
+    "report_date_ms": 1786723200000,
+    "assets_total": 200000000000.0,
+    "cash": 20000000000.0,
+    "accounts_receivable": 10000000000.0,
+}
+_CASHFLOW_ROW = {
+    "period_end_ms": 1782748800000,
+    "report_date_ms": 1786723200000,
+    "act_cash_flow_net": 23000000000.0,
+    "pay_fixed_assets_etc_cash": 5000000000.0,
+}
+# 利润表补上派生所需字段 (营业利润/研发费用)
+_DERIVED_INCOME_ROW = dict(
+    _INCOME_ROW,
+    operating_profit=20000000000.0,
+    research_and_development_expenses=5000000000.0,
+)
+
+
+def test_derived_metrics_from_three_statements(monkeypatch):
+    """派生因子由三表同报告期 canonical 列计算, 分母为 0 时不产值。"""
+    fake = _FakeFinClient(statements={
+        "income": [_DERIVED_INCOME_ROW],
+        "balance_sheet": [_BALANCE_ROW],
+        "cash_flow": [_CASHFLOW_ROW],
+    })
+    provider = _provider_with(monkeypatch, fake)
+    df = provider.get_financials("metrics", ["600519.SH"], latest_only=True)
+    row = df.to_dicts()[0]
+
+    revenue = _DERIVED_INCOME_ROW["operating_income"]
+    assert row["rd_ratio"] == pytest.approx(5e9 / revenue * 100)
+    assert row["operating_margin"] == pytest.approx(2e10 / revenue * 100)
+    assert row["cash_asset_ratio"] == pytest.approx(10.0)  # 2e10 / 2e11
+    assert row["receivable_asset_ratio"] == pytest.approx(5.0)
+    assert row["ocf_to_net_income"] == pytest.approx(
+        23e9 / _DERIVED_INCOME_ROW["net_profit"]
+    )
+    assert row["capex_to_revenue"] == pytest.approx(5e9 / revenue * 100)
+
+
+def test_derived_metrics_skip_zero_denominator(monkeypatch):
+    """分母 0/空不伪造 0 值 (会污染截面排名)。"""
+    income = dict(_DERIVED_INCOME_ROW, operating_income=0.0)
+    fake = _FakeFinClient(statements={
+        "income": [income],
+        "balance_sheet": [dict(_BALANCE_ROW, assets_total=0.0)],
+        "cash_flow": [dict(_CASHFLOW_ROW, act_cash_flow_net=None)],
+    })
+    provider = _provider_with(monkeypatch, fake)
+    df = provider.get_financials("metrics", ["600519.SH"], latest_only=True)
+
+    for col in ("rd_ratio", "operating_margin", "cash_asset_ratio", "capex_to_revenue"):
+        assert col not in df.columns or df[col].null_count() == df.height
+    assert "ocf_to_net_income" not in df.columns  # 分子空 → 不写列
+
+
+def test_derived_metrics_with_batch_endpoint(monkeypatch):
+    """批量端点同样为派生因子提供三表数据。"""
+    symbols = ["600519.SH", "000858.SZ"]
+    fake = _BatchFinClient({
+        sym: [_DERIVED_INCOME_ROW] for sym in symbols
+    })
+    # 让批量客户端按 stmt 返回三表
+    def _batch(stmt, thscodes, limit=1):
+        rows = {
+            "income": [_DERIVED_INCOME_ROW],
+            "balance_sheet": [_BALANCE_ROW],
+            "cash_flow": [_CASHFLOW_ROW],
+        }[stmt]
+        fake.batch_calls.append((stmt, tuple(thscodes), limit))
+        return {code: [dict(r, thscode=code) for r in rows] for code in thscodes}
+
+    fake.financial_statements_batch = _batch
+    provider = _provider_with(monkeypatch, fake)
+
+    df = provider.get_financials("metrics", symbols, latest_only=True)
+
+    assert df.height == 2
+    assert all(df["rd_ratio"].to_list())
+    stmt_set = {call[0] for call in fake.batch_calls}
+    assert stmt_set == {"income", "balance_sheet", "cash_flow"}
 
 
 def test_merge_fills_missing_cells_from_old_rows():

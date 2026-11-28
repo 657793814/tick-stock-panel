@@ -209,8 +209,10 @@ class MyProvider:
     def get_depth_batch(self, symbols: list[str]) -> dict[str, dict]:
         """(声明 depth5 时实现)五档盘口, 返回以 symbol 为键的标准盘口字典。"""
 
-    def get_financials(self, table, symbols, latest_only=False) -> pl.DataFrame:
-        """财务数据(声明 financial 数据集时实现, table 见 financial_sync 调用)。"""
+    def get_financials(self, table, symbols, latest_only=False, *, on_progress=None) -> pl.DataFrame:
+        """财务数据(声明 financial 数据集时实现, table 见 financial_sync 调用)。
+        on_progress: 可选进度回调 (已处理标的数, 总标的数, 动作描述), 逐批/逐只上报;
+        不实现该参数时同步层会退化为"按表/按阶段"展示, 不影响取数。"""
 
     def get_instruments(self, asset_type="stock") -> list[dict]:
         """(可选)标的维表: 返回 tickflow Instrument 形状的行, 供 instrument_sync 复用 flatten"""
@@ -320,6 +322,11 @@ YAML 源的 `batch/rpm/timeout` 继续有效，由源自身执行；无须迁移
 `kline_sync` 会优先消费它; 未实现的 provider 继续调用 `get_daily`,保持兼容。批次大小应有
 明确上界,不得先把全部结果放入列表再 `concat`。`on_chunk_done(cur, total)` 必须覆盖空批次,
 确保最终 `cur == total`。
+
+财务同步的进度同理: `get_financials` 支持可选的 `on_progress(done, total, label)` 关键字参数,
+`done/total` 以**标的数**为单位(不是批次数), `label` 是当前动作的简短描述(如「逐只取指标」)。
+同步层用 `inspect.signature` 判断 provider 是否声明了该参数 —— 未声明时不传, 旧插件无需改动;
+`done=total=0` 表示该动作无法细分数量(如三表预取), 前端显示不确定态而不是虚构百分比。
 
 ### get_realtime 行字段
 

@@ -91,15 +91,6 @@ def _financial(fid: str, label: str, desc: str) -> FactorSpec:
     )
 
 
-def _holder(fid: str, label: str, desc: str, **overrides) -> FactorSpec:
-    """股东结构因子: 同样走公告日点时门控 (十大股东/股东户数按季或临时公告披露)。"""
-    return FactorSpec(
-        id=fid, label=label, group="股东结构", formula_text=desc,
-        kind="base", pit=True, pit_source="financial_announce",
-        asset_types=_STOCK_ONLY, **overrides,
-    )
-
-
 def _event(fid: str, label: str, desc: str, group: str, **overrides) -> FactorSpec:
     """日频事件因子 (龙虎榜/两融): 盘后披露, 次交易日生效, 无事件不影响前值。"""
     return FactorSpec(
@@ -252,13 +243,13 @@ _CATALOG: tuple[FactorSpec, ...] = (
     _financial("revenue_yoy_latest", "营收增速(最新公告)", "最新已公告营业收入同比(%)"),
     _financial("net_income_yoy_latest", "净利增速(最新公告)", "最新已公告归母净利润同比(%)"),
     _financial("debt_ratio_latest", "资产负债率(最新公告)", "最新已公告资产负债率(%)"),
-    # --- 股东结构 (点时; 需同步 XTick 股东数据) ---
-    _holder("holder_num", "股东户数(最新公告)", "最新已披露股东户数(户); 户数下降通常代表筹码集中", scale_free=False),
-    _holder("holder_num_chg", "股东户数环比(最新公告)", "相邻已披露报告期股东户数变化率(%)"),
-    _holder("top10_hold_ratio", "前十大股东持股比例", "前十大股东合计持股比例(%)"),
-    _holder("top10_flow_ratio", "前十大流通股东持股比例", "前十大流通股东合计持股比例(%)"),
-    _holder("top10_hhi", "前十大股东集中度", "前十大股东持股比例平方和/10000, 0~1, 越高越集中"),
-    _holder("top10_new_count", "前十大新进家数", "最新报告期前十大股东中新进家数(家)", scale_free=False),
+    # --- 财务报表派生 (同花顺三表, 点时; 其他源缺列时按 null 门控) ---
+    _financial("rd_ratio_latest", "研发费用率(最新公告)", "最新已公告研发费用 / 营业收入(%)"),
+    _financial("operating_margin_latest", "营业利润率(最新公告)", "最新已公告营业利润 / 营业收入(%)"),
+    _financial("cash_asset_ratio_latest", "货币资金占比(最新公告)", "最新已公告货币资金 / 总资产(%)"),
+    _financial("receivable_asset_ratio_latest", "应收占比(最新公告)", "最新已公告应收账款 / 总资产(%)"),
+    _financial("ocf_to_net_income_latest", "净现比(最新公告)", "最新已公告经营现金流净额 / 净利润; 盈利质量"),
+    _financial("capex_to_revenue_latest", "资本开支率(最新公告)", "最新已公告资本开支 / 营业收入(%)"),
     # --- 扩充批次 (2026-09-05): 规模/收益分解/长窗口/下行风险/量能潮/换手水平 ---
     _virtual(
         "log_float_mv", "流通市值对数", "规模",

@@ -1,7 +1,7 @@
 /**
  * 统一字段语义词典 —— 外部数据源原始字段 → 项目统一语义词。
  *
- * 背景: 扩展页 (XTick / 东方财富) 的表格曾直接打印上游字段名
+ * 背景: 扩展页 (东方财富) 的表格曾直接打印上游字段名
  * (如竞价接口的 `jjzf`、东财的 `lhb_net_ratio`), 与本项目其它列表
  * (标的 / 现价 / 涨跌幅 / 成交额) 的用词不一致。这里把「字段 → 中文标签 + 单位」
  * 收敛成一张表, 页面只声明自己的列顺序, 不再各写一套文案。
@@ -173,7 +173,7 @@ const DICT: Record<string, FieldMeta> = {
   buytop5: { label: '买入前五席位', unit: 'text' },
   selltop5: { label: '卖出前五席位', unit: 'text' },
 
-  // ===== 财务指标 (XTick /doc/gaap 口径; 同比与比率为百分数) =====
+  // ===== 财务指标 (同比与比率为百分数) =====
   ocfps: { label: '每股经营现金流', unit: 'price' },
   bps: { label: '每股净资产', unit: 'price' },
   basiceps: { label: '基本每股收益', unit: 'price' },

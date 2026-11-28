@@ -11,7 +11,7 @@ const extension: FrontendExtension = {
     { id: 'eastmoney', path: '/eastmoney', component: EastmoneyPage },
   ],
   navigation: [
-    // 0.7 = 新闻(0.5) / XTick(0.6) 之后, 自选(1) 之前
+    // 0.7 = 新闻(0.5) 之后, 自选(1) 之前
     { id: 'eastmoney', routeId: 'eastmoney', label: '东方财富', icon: Landmark, order: 0.7 },
   ],
 }

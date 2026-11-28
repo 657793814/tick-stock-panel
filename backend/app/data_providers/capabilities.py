@@ -81,17 +81,6 @@ CAPABILITY_REGISTRY: list[dict] = [
         "tf_tier": "expert",
     },
     {
-        # 股本表是 financial 数据集的五表子集之一 (metrics/income/balance_sheet/
-        # cash_flow/shares): 声明 financial 的源 (TickFlow 财务 API / xtick / custom
-        # 源) 均提供股本表, 因此 shares 由这些源一并提供 (候选按数据集声明匹配)。
-        "id": "shares",
-        "label": "股本",
-        "desc": "历史股本 (总股本/流通股本/限售股本)",
-        "field": "shares_data_provider",
-        "default": "tickflow",
-        "tf_tier": "expert",
-    },
-    {
         "id": "full_minute",
         "label": "全量分钟",
         "desc": "盘中全市场当日分钟落盘 (冷启动全天 + 标的池增量)",
@@ -189,22 +178,6 @@ def _display_of(sources: list[dict], name: str) -> str:
     return name
 
 
-# shares 是 financial 数据集的五表子集之一 (metrics/income/balance_sheet/cash_flow/shares):
-# 声明 financial 的源 (TickFlow 财务 API / xtick / custom 源) 均提供股本表,
-# 因此 shares 能力由这些源一并提供 (候选按数据集声明匹配, 而非额外声明 shares 数据集)。
-_SHARES_SUBSET_ID = "shares"
-_SHARES_SUBSET_DATASET = "financial"
-
-
-def _source_provides(source: dict, cap_id: str) -> bool:
-    """源是否提供某能力: 优先按 datasets 声明; shares 由声明 financial 的源一并提供。"""
-    if cap_id in source["datasets"]:
-        return True
-    if cap_id == _SHARES_SUBSET_ID and _SHARES_SUBSET_DATASET in source["datasets"]:
-        return True
-    return False
-
-
 def build_capability_matrix(current: dict[str, str], tickflow_tier: str = "none") -> dict:
     """注册表 + 源能力声明 + 当前偏好 → 能力路由矩阵。
 
@@ -232,7 +205,7 @@ def build_capability_matrix(current: dict[str, str], tickflow_tier: str = "none"
         if tf_available:
             candidates.append(dict(_TICKFLOW_CANDIDATE))
         for s in sources:
-            if not _source_provides(s, cap["id"]):
+            if cap["id"] not in s["datasets"]:
                 continue
             entry = {
                 "name": s["name"],
@@ -287,7 +260,6 @@ def _current_routing() -> dict[str, str]:
         "depth5_data_provider": preferences.get_depth5_data_provider(),
         "adj_factor_provider": preferences.get_adj_factor_provider(),
         "financial_data_provider": preferences.get_financial_provider(),
-        "shares_data_provider": preferences.get_shares_data_provider(),
         "moneyflow_data_provider": preferences.get_moneyflow_data_provider(),
         "lhb_data_provider": preferences.get_lhb_data_provider(),
         "margin_data_provider": preferences.get_margin_data_provider(),
@@ -318,7 +290,7 @@ def resolve_capability_sources(tickflow_tier: str = "none") -> list[dict]:
         provider_names = {"tickflow"} if tf_available else set()
         provider_names |= {
             s["name"] for s in sources
-            if _source_provides(s, cap["id"]) and s["available"]
+            if cap["id"] in s["datasets"] and s["available"]
         }
         rows.append({
             "id": cap["id"],

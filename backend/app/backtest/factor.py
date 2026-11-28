@@ -300,7 +300,7 @@ class FactorBacktestService:
         )
 
         metadata = {item["id"]: item for item in _factor_columns_view()}
-        # 逐因子判定来源表是否就绪: 财务因子看 metrics, 股东因子看 holder_metrics,
+        # 逐因子判定来源表是否就绪 (财务看 metrics, 事件看 lhb/margin),
         # 避免只有一张表时把另一类因子误判为可用 (或整批误报缺数据)。
         fundamentals_ready = {
             name: self._fundamentals_missing([name])

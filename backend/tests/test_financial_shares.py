@@ -22,7 +22,7 @@ def test_first_share_sync_fetches_complete_history(tmp_path, monkeypatch):
     _write_instruments(tmp_path, ["600000.SH"])
     calls: list[tuple[list[str], bool]] = []
 
-    def fake_fetch(table, symbols, capset, latest_only=True):
+    def fake_fetch(table, symbols, capset, latest_only=True, on_progress=None):
         assert table == "shares"
         calls.append((symbols, latest_only))
         return pl.DataFrame({
@@ -52,7 +52,7 @@ def test_incremental_share_sync_updates_existing_and_backfills_new_symbols(tmp_p
     }).write_parquet(path)
     calls: list[tuple[list[str], bool]] = []
 
-    def fake_fetch(table, symbols, capset, latest_only=True):
+    def fake_fetch(table, symbols, capset, latest_only=True, on_progress=None):
         assert table == "shares"
         calls.append((symbols, latest_only))
         if latest_only:

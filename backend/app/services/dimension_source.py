@@ -21,7 +21,6 @@ _HOST_LABELS: tuple[tuple[str, str], ...] = (
     ("fuyao.aicubes.cn", "同花顺"),
     ("eastmoney.com", "东方财富"),
     ("gtimg.cn", "腾讯行情"),
-    ("xtick.top", "XTick"),
     ("tickflow.org", "TickFlow"),
     ("shy313.com", "自维护种子源"),
 )

@@ -612,7 +612,6 @@ export function SettingsDataSourcesPanel({ highlight }: { highlight?: string } =
     realtime: prefs.data?.realtime_data_provider || 'tickflow',
     depth5: prefs.data?.depth5_data_provider || 'tickflow',
     financial: prefs.data?.financial_data_provider || 'tickflow',
-    shares: prefs.data?.shares_data_provider || 'tickflow',
     moneyflow: prefs.data?.moneyflow_data_provider || 'eastmoney',
     lhb: prefs.data?.lhb_data_provider || 'eastmoney',
     margin: prefs.data?.margin_data_provider || 'eastmoney',

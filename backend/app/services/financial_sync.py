@@ -6,9 +6,11 @@
 from __future__ import annotations
 
 import asyncio
+import inspect
 import logging
 import threading
-from datetime import datetime, timezone
+from collections.abc import Callable, Sequence
+from datetime import UTC, datetime, timezone
 from pathlib import Path
 from typing import Any
 
@@ -24,6 +26,136 @@ _BATCH_SIZE = 100
 
 # 财务报表 + 历史股本表
 FINANCIAL_TABLES = ("metrics", "income", "balance_sheet", "cash_flow", "shares")
+
+
+# ================================================================
+# 同步进度
+# ================================================================
+
+# 单张表内各阶段占「该表进度」的百分比区间。按实测耗时分配而非均分:
+# 两次拉取是大头, 合并与落盘只占尾部。
+_PHASE_RANGES: dict[str, tuple[int, int]] = {
+    "init": (0, 0),
+    "backfill": (0, 25),
+    "fetch": (25, 85),
+    "merge": (85, 95),
+    "write": (95, 99),
+    "done": (100, 100),
+}
+
+# 数据源在拉取过程中上报的进度回调: (已处理标的数, 总标的数, 动作描述)。
+# done=total=0 表示当前动作无法细分数量(如"预取三表"), 前端显示不确定态。
+ProgressCallback = Callable[[int, int, str], None]
+
+
+def _now_iso() -> str:
+    return datetime.now(UTC).isoformat(timespec="seconds")
+
+
+class SyncProgress:
+    """财务同步的实时进度 (内存快照, 供 /status 返回)。
+
+    同步线程写、HTTP 线程读; 只保留当前一帧, 不落盘 —— 进度是瞬时信息,
+    重启后没有意义, 与 job_store 持久化的盘后管道任务不同。
+    """
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._state: dict[str, Any] | None = None
+
+    def begin(self, tables: Sequence[str]) -> None:
+        with self._lock:
+            now = _now_iso()
+            self._state = {
+                "tables": list(tables),
+                "table": None,
+                "table_index": 0,
+                "table_total": len(tables),
+                "phase": "init",
+                "message": "准备同步…",
+                "done": 0,
+                "total": 0,
+                "pct": 0,
+                "indeterminate": True,
+                "started_at": now,
+                "updated_at": now,
+            }
+
+    def step(
+        self,
+        table: str,
+        phase: str,
+        message: str,
+        *,
+        done: int = 0,
+        total: int = 0,
+    ) -> None:
+        """更新当前动作。pct 由「已完成的表 + 表内阶段区间」估算, 单调不减。"""
+        with self._lock:
+            s = self._state
+            if s is None:
+                return
+            tables: list[str] = s["tables"]
+            index = tables.index(table) if table in tables else s["table_index"]
+            lo, hi = _PHASE_RANGES.get(phase, (0, 100))
+            if total > 0:
+                frac = max(0.0, min(1.0, done / total))
+            else:
+                frac = 1.0 if phase in ("merge", "write", "done") else 0.0
+            table_pct = lo + (hi - lo) * frac
+            pct = int(round((index + table_pct / 100.0) / max(1, len(tables)) * 100))
+            s.update(
+                table=table,
+                table_index=index,
+                phase=phase,
+                message=message,
+                done=done,
+                total=total,
+                indeterminate=total <= 0,
+                pct=max(s["pct"], min(100, pct)),
+                updated_at=_now_iso(),
+            )
+
+    def end(self) -> None:
+        with self._lock:
+            self._state = None
+
+    def snapshot(self) -> dict[str, Any] | None:
+        with self._lock:
+            if self._state is None:
+                return None
+            return {k: v for k, v in self._state.items() if k != "tables"}
+
+
+def _phase_reporter(
+    progress: SyncProgress | None,
+    table: str,
+    phase: str,
+    fallback: str,
+) -> ProgressCallback | None:
+    """把拉取层的 (done, total, label) 回调接到进度快照上。
+
+    数据源未给动作描述时用 fallback(如"拉取最新报告期"), 保证每条进度都有
+    「在干什么」的文字, 而不只是一个百分比。
+    """
+    if progress is None:
+        return None
+
+    def report(done: int, total: int, label: str = "") -> None:
+        text = label or fallback
+        if total > 0:
+            text = f"{text} {done}/{total} 只"
+        progress.step(table, phase, text, done=done, total=total)
+
+    return report
+
+
+def _accepts_progress(fn: Callable[..., Any]) -> bool:
+    """provider.get_financials 是否支持 on_progress 参数 (旧插件不知道它)。"""
+    try:
+        return "on_progress" in inspect.signature(fn).parameters
+    except (TypeError, ValueError):
+        return False
 
 
 # ================================================================
@@ -53,34 +185,6 @@ def _financial_is_custom() -> bool:
     return custom_sources.provider_has_dataset(provider, "financial")
 
 
-def _shares_is_custom() -> bool:
-    """股本表当前数据源是否走 custom 同步 (custom provider.get_financials 支持 shares 表)。
-
-    custom 源的 financial 数据集历史上覆盖五表 (含 shares), 因此有 financial 数据集的
-    源即算; 若源额外声明 shares 数据集, 同样算 (DATASETS 允许 shares 子集声明)。
-    与 _financial_is_custom 同源判定, 用于把「仅可同步股本」的源纳入同步门禁,
-    避免 shares-only custom 源被财务门槛挡住而无法同步股本。
-    """
-    from app.data_providers import custom as custom_sources
-    from app.services import preferences
-    provider = preferences.get_financial_provider()
-    if provider == "tickflow":
-        return False
-    return (
-        custom_sources.provider_has_dataset(provider, "financial")
-        or custom_sources.provider_has_dataset(provider, "shares")
-    )
-
-
-def _shares_gate_open(capset: CapabilitySet) -> bool:
-    """股本同步门禁放行判定: 财务能力已满足, 或财务可自定义, 或存在可自定义的股本源。"""
-    return (
-        capset.has(Cap.FINANCIAL)
-        or _financial_is_custom()
-        or _shares_is_custom()
-    )
-
-
 def _financial_capability_label() -> str:
     """门禁日志标签: "财务数据 ← fuyao" / "…(档位不足)", 便于判断该切哪个源。"""
     from app.data_providers.capabilities import capability_gate
@@ -93,12 +197,15 @@ def _fetch_table(
     symbols: list[str],
     capset: CapabilitySet,
     latest_only: bool = True,
+    *,
+    on_progress: ProgressCallback | None = None,
 ) -> pl.DataFrame:
-    """通过当前财务数据源拉取一张标准化财务表。"""
+    """通过当前财务数据源拉取一张标准化财务表。
+
+    on_progress: 分标的进度回调 (已处理, 总数, 动作描述)。TickFlow 在此分批,
+    自定义源/插件在各自内部按批上报 —— 上层统一换算成进度百分比。
+    """
     is_custom = _financial_is_custom()
-    if table == "shares":
-        # 股本可自定义同步: custom 源 financial 覆盖五表; 或源显式声明 shares 数据集
-        is_custom = is_custom or _shares_is_custom()
     if not is_custom and not capset.has(Cap.FINANCIAL):
         logger.info("sync_%s skipped: %s 不可用", table, _financial_capability_label())
         return pl.DataFrame()
@@ -112,7 +219,12 @@ def _fetch_table(
         from app.data_providers import custom as custom_sources
         try:
             provider = custom_sources.get_provider(preferences.get_financial_provider())
-            df = provider.get_financials(table, symbols, latest_only=latest_only)
+            if on_progress is not None and _accepts_progress(provider.get_financials):
+                df = provider.get_financials(
+                    table, symbols, latest_only=latest_only, on_progress=on_progress
+                )
+            else:
+                df = provider.get_financials(table, symbols, latest_only=latest_only)
         except Exception as e:  # noqa: BLE001
             logger.warning("sync_%s custom provider failed: %s", table, e)
             return pl.DataFrame()
@@ -154,6 +266,8 @@ def _fetch_table(
             logger.debug("sync_%s batch %d/%d: %d records", table, batch_num, total_batches, len(data) if isinstance(data, dict) else 0)
         except Exception as e:
             logger.warning("sync_%s batch %d/%d failed: %s", table, batch_num, total_batches, e)
+        if on_progress is not None:
+            on_progress(min(i + len(chunk), len(symbols)), len(symbols), "")
 
     if not all_records:
         return pl.DataFrame()
@@ -184,11 +298,15 @@ def _sync_table(
     data_dir: Path,
     capset: CapabilitySet,
     latest_only: bool = True,
+    *,
+    on_progress: ProgressCallback | None = None,
 ) -> int:
     """同步单张财务表。返回写入的行数。"""
     return _write_table(
         table,
-        _fetch_table(table, symbols, capset, latest_only=latest_only),
+        _fetch_table(
+            table, symbols, capset, latest_only=latest_only, on_progress=on_progress
+        ),
         data_dir,
     )
 
@@ -233,6 +351,8 @@ def _sync_history_table_for_symbols(
     symbols: list[str],
     data_dir: Path,
     capset: CapabilitySet,
+    *,
+    progress: SyncProgress | None = None,
 ) -> int:
     """历史累积同步: 保留已有各期记录, 仅拉最新期 + 为新标的补全量历史。
 
@@ -241,19 +361,57 @@ def _sync_history_table_for_symbols(
     """
     existing = get_financial_df(data_dir, table)
     if existing.is_empty() or not {"symbol", "period_end"} <= set(existing.columns):
-        return _sync_table(table, symbols, data_dir, capset, latest_only=False)
+        # 首次同步: 所有标的都要拉全量历史, 这就是该表的全部工作
+        rows = _sync_table(
+            table,
+            symbols,
+            data_dir,
+            capset,
+            latest_only=False,
+            on_progress=_phase_reporter(progress, table, "fetch", "拉取历史报告期"),
+        )
+        if progress is not None:
+            progress.step(table, "done", f"完成 · 写入 {rows} 行")
+        return rows
 
     existing_symbols = set(existing["symbol"].drop_nulls().to_list())
     missing_symbols = [symbol for symbol in symbols if symbol not in existing_symbols]
+    if missing_symbols and progress is not None:
+        progress.step(
+            table, "backfill", f"补全 {len(missing_symbols)} 只新标的的历史各期"
+        )
     missing_history = (
-        _fetch_table(table, missing_symbols, capset, latest_only=False)
+        _fetch_table(
+            table,
+            missing_symbols,
+            capset,
+            latest_only=False,
+            on_progress=_phase_reporter(progress, table, "backfill", "补全历史"),
+        )
         if missing_symbols
         else pl.DataFrame()
     )
     current_symbols = [symbol for symbol in symbols if symbol in existing_symbols]
-    latest = _fetch_table(table, current_symbols, capset, latest_only=True)
+    if progress is not None:
+        progress.step(
+            table, "fetch", f"拉取 {len(current_symbols)} 只标的最新报告期"
+        )
+    latest = _fetch_table(
+        table,
+        current_symbols,
+        capset,
+        latest_only=True,
+        on_progress=_phase_reporter(progress, table, "fetch", "拉取最新报告期"),
+    )
+    if progress is not None:
+        progress.step(table, "merge", "合并历史报告期与新数据")
     merged = _merge_report_history(existing, missing_history, latest)
-    return _write_table(table, merged, data_dir)
+    if progress is not None:
+        progress.step(table, "write", f"写入本地 parquet ({len(merged)} 行)")
+    rows = _write_table(table, merged, data_dir)
+    if progress is not None:
+        progress.step(table, "done", f"完成 · {rows} 行")
+    return rows
 
 
 def sync_metrics(data_dir: Path, capset: CapabilitySet) -> int:
@@ -288,7 +446,7 @@ def sync_shares(data_dir: Path, capset: CapabilitySet) -> int:
 
 def sync_all(data_dir: Path, capset: CapabilitySet) -> dict[str, int]:
     """同步所有财务表。返回 {table: rows}。"""
-    if not _shares_gate_open(capset):
+    if not capset.has(Cap.FINANCIAL) and not _financial_is_custom():
         logger.info("sync_all financials skipped: %s 不可用", _financial_capability_label())
         return {}
 
@@ -355,6 +513,8 @@ class FinancialScheduler:
         self._last_sync: dict[str, str] = {}  # {table: iso_timestamp}
         # 手动同步(run_now)是否正在进行。前端据此显示"同步中"并防重复点击。
         self._is_syncing = False
+        # 同步过程中的实时进度(当前表/阶段/已处理标的), 供 /status 返回。
+        self._progress = SyncProgress()
 
     def start(self, data_dir: Path, capset: CapabilitySet, *, auto_schedule: bool = False) -> None:
         """初始化调度器，并按需启动周期同步后台任务。
@@ -369,7 +529,7 @@ class FinancialScheduler:
         # 即便 app.state.capabilities 已更新, 调度器仍报 "no FINANCIAL capability"。
         self._data_dir = data_dir
         self._capset = capset
-        if not _shares_gate_open(capset):
+        if not capset.has(Cap.FINANCIAL) and not _financial_is_custom():
             logger.info("FinancialScheduler skipped: %s 不可用", _financial_capability_label())
             return
         # 从持久化恢复上次同步时间: 重启后前端仍能显示真实最后同步时间,而非"尚未同步"
@@ -470,30 +630,26 @@ class FinancialScheduler:
         """同步逻辑本体(不加锁,假设调用方已持有 _is_syncing)。
 
         table=None 同步全部财务表;否则只同步指定表。
-        每张表完成立即更新 last_sync,让前端轮询 /status 能看到进度递增。
+        每张表完成立即更新 last_sync,让前端轮询 /status 能看到进度递增;
+        每张表内部按「补历史 → 拉最新 → 合并 → 写入」上报阶段与标的数,
+        前端据此显示进度条与当前动作,不必再靠时间戳猜。
         """
-        if table:
-            fn = {
-                "metrics": sync_metrics,
-                "income": sync_income,
-                "balance_sheet": sync_balance_sheet,
-                "cash_flow": sync_cash_flow,
-                "shares": sync_shares,
-            }.get(table)
-            if not fn:
-                return {}
-            rows = fn(self._data_dir, self._capset)
-            self._record_sync(table)
-            return {table: rows}
-        # 全部同步
-        symbols = _get_symbols(self._data_dir)
+        if table and table not in FINANCIAL_TABLES:
+            return {}
+        tables = [table] if table else list(FINANCIAL_TABLES)
         result: dict[str, int] = {}
-        for t in FINANCIAL_TABLES:
-            result[t] = _sync_history_table_for_symbols(
-                t, symbols, self._data_dir, self._capset
-            )
-            self._record_sync(t)
-        _refresh_financials_views(self._data_dir)
+        self._progress.begin(tables)
+        try:
+            self._progress.step(tables[0], "init", "解析标的池…")
+            symbols = _get_symbols(self._data_dir)
+            for t in tables:
+                result[t] = _sync_history_table_for_symbols(
+                    t, symbols, self._data_dir, self._capset, progress=self._progress
+                )
+                self._record_sync(t)
+            _refresh_financials_views(self._data_dir)
+        finally:
+            self._progress.end()
         return result
 
     def run_now(self, table: str | None = None) -> dict[str, int]:
@@ -506,7 +662,7 @@ class FinancialScheduler:
         用 _is_syncing 标志防并发:若已有同步在进行,本次直接跳过,
         避免重复请求拖慢服务端 / 触发上游限流。
         """
-        if not self._capset or not _shares_gate_open(self._capset):
+        if not self._capset or (not self._capset.has(Cap.FINANCIAL) and not _financial_is_custom()):
             return {}
         with self._lock:
             if self._is_syncing:
@@ -531,7 +687,7 @@ class FinancialScheduler:
         /status 已能看到 syncing=True,无竞态窗口;同时防止快速重复点击
         启动多个后台线程。后台线程复用 _run_body 执行真正的同步逻辑。
         """
-        if not self._capset or not _shares_gate_open(self._capset):
+        if not self._capset or (not self._capset.has(Cap.FINANCIAL) and not _financial_is_custom()):
             return {"started": False, "reason": "no FINANCIAL capability"}
         with self._lock:
             if self._is_syncing:
@@ -563,6 +719,11 @@ class FinancialScheduler:
     @property
     def last_sync(self) -> dict[str, str]:
         return dict(self._last_sync)
+
+    @property
+    def progress(self) -> dict[str, Any] | None:
+        """当前同步的实时进度快照; 未在同步时为 None。"""
+        return self._progress.snapshot()
 
 
 # 全局单例
