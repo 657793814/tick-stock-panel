@@ -20,7 +20,7 @@ const TABLE_LABELS: Record<string, string> = {
   income: '利润表',
   balance_sheet: '资产负债表',
   cash_flow: '现金流量表',
-  shares: '股本表',
+  shares: '股本',
 }
 
 const TABLE_ICON: Record<string, typeof FileText> = {
@@ -252,7 +252,7 @@ export function Financials() {
       />
 
       <div className="px-3 sm:px-8 py-6 space-y-6 max-w-7xl">
-        {syncing && syncStartedAt && (
+        {syncing && (
           <div className="flex items-center gap-2 rounded-card border border-accent/30 bg-accent/[0.06] px-3 py-2 text-xs text-accent">
             <Loader2 className="h-3.5 w-3.5 animate-spin shrink-0" />
             <span className="min-w-0">
@@ -266,8 +266,9 @@ export function Financials() {
           </div>
         )}
 
-        {/* 同步状态卡片 —— 始终显示,反映本地财务数据概况 */}
-        {!isLoading && available && (
+        {/* 同步状态卡片 —— 始终显示,反映本地财务数据概况。
+          during syncing 也保留渲染, 让用户看到当前在同步哪张表/到哪了 */}
+        {available && (
           <div>
             <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 xl:grid-cols-5 gap-3">
               {Object.entries(TABLE_LABELS).map(([key, label]) => {

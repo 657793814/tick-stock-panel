@@ -19,7 +19,7 @@ const TABLE_LABELS: Record<string, string> = {
   income: '利润表',
   balance_sheet: '资产负债表',
   cash_flow: '现金流量表',
-  shares: '股本表',
+  shares: '股本',
 }
 // 与后端 FINANCIAL_TABLES 同序 (核心指标 → 三张报表 → 股本)
 const TABLE_ORDER = ['metrics', 'income', 'balance_sheet', 'cash_flow', 'shares'] as const

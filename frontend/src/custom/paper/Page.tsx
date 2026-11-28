@@ -2059,6 +2059,7 @@ function BatchCreateModal({ onClose, onCreated }: { onClose: () => void; onCreat
       }),
     onSuccess: r => {
       qc.invalidateQueries({ queryKey: QK.paperAll })
+      qc.invalidateQueries({ queryKey: QK.paperCompare })
       try {
         localStorage.setItem(NEW_ACCOUNT_DEFAULTS_KEY, JSON.stringify({ cash, commissionWan, stampQian, slippageBps }))
       } catch { /* 存储不可用时静默 */ }
@@ -2071,17 +2072,6 @@ function BatchCreateModal({ onClose, onCreated }: { onClose: () => void; onCreat
     // 混入监控规则来源后 auto 不再合法 (后端校验拒绝), 落回买入
     if (row.kind === 'rule') setSide(s => (s === 'auto' ? 'buy' : s))
   }
-  // 一键加入: 在全部可选策略中过滤掉已用过的策略 (避免重复绑同一策略),
-  // 仍按 matchId 去重；统计可用数量用于按钮文案与禁用态。
-  const addAllStrategies = () => {
-    const addable = selectableStrategies(strategiesQ.data?.presets ?? []).filter(p => !usedStrategyIds.has(p.id))
-    setRows(prev => {
-      const seen = new Set(prev.map(r => r.matchId))
-      return [...prev, ...addable.filter(p => !seen.has(p.id)).map(p => ({ name: p.name || p.id, kind: 'strategy' as const, matchId: p.id }))]
-    })
-  }
-  const allStrategyCount = selectableStrategies(strategiesQ.data?.presets ?? []).filter(p => !usedStrategyIds.has(p.id)).length
-
   // 已有账户已绑用的策略: 取自对比行的 auto_rules (match_kind=strategy 的 match_id)。
   // 一键加入时据此过滤掉已用策略, 避免重复绑同一策略; 同时给这些策略打「已使用」标签。
   const cmpQ = useQuery({
@@ -2100,6 +2090,18 @@ function BatchCreateModal({ onClose, onCreated }: { onClose: () => void; onCreat
     return set
   }, [cmpQ.data])
   const isUsedStrategy = (id: string) => usedStrategyIds.has(id)
+
+  // 一键加入: 在全部可选策略中过滤掉已用过的策略 (避免重复绑同一策略),
+  // 仍按 matchId 去重；统计可用数量用于按钮文案与禁用态。
+  const addAllStrategies = () => {
+    const addable = selectableStrategies(strategiesQ.data?.presets ?? []).filter(p => !usedStrategyIds.has(p.id))
+    setRows(prev => {
+      const seen = new Set(prev.map(r => r.matchId))
+      return [...prev, ...addable.filter(p => !seen.has(p.id)).map(p => ({ name: p.name || p.id, kind: 'strategy' as const, matchId: p.id }))]
+    })
+  }
+  const allStrategyCount = selectableStrategies(strategiesQ.data?.presets ?? []).filter(p => !usedStrategyIds.has(p.id)).length
+  const usedCount = usedStrategyIds.size
 
   const valid = rows.length >= 1
     && rows.every(r => r.matchId.trim().length > 0)
@@ -2194,6 +2196,9 @@ function BatchCreateModal({ onClose, onCreated }: { onClose: () => void; onCreat
               {rows.map((r, i) => (
                 <div key={r.matchId} className="flex items-center gap-2 rounded-btn px-2 py-1.5 text-xs hover:bg-elevated/40">
                   <span className="w-16 shrink-0 text-[10px] text-muted">{r.kind === 'strategy' ? '跟策略' : '跟规则'}</span>
+                  {isUsedStrategy(r.matchId) && (
+                    <span className="shrink-0 rounded bg-warning/15 px-1 py-px text-[9px] text-warning">已使用</span>
+                  )}
                   <input
                     value={r.name}
                     onChange={e => setRows(prev => prev.map((x, j) => (j === i ? { ...x, name: e.target.value } : x)))}
@@ -2206,6 +2211,9 @@ function BatchCreateModal({ onClose, onCreated }: { onClose: () => void; onCreat
                   </button>
                 </div>
               ))}
+              {usedCount > 0 && (
+                <p className="mt-1 px-1 text-[10px] text-muted">已用过的策略已自动过滤（{usedCount} 个），策略候选中标注「已使用」的为已绑用策略。</p>
+              )}
             </div>
           )}
         </div>
