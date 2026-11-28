@@ -406,6 +406,44 @@ def test_api_endpoint_injects_all_routing_preferences(monkeypatch):
     assert captured["current"] == getter_values
 
 
+def test_update_data_providers_accepts_shares_route(monkeypatch, tmp_path):
+    """回归: update_data_providers 必须接受 shares_data_provider, 否则切换股本到
+    自定义/插件源会被 Pydantic 多模型静默丢弃, 股本卡片一直显示默认源 (打不开某源)。
+    """
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+
+    from app.api import settings as settings_api
+    from app.services import preferences
+
+    prefs = {"shares_data_provider": "tickflow"}
+    monkeypatch.setattr(preferences, "load", lambda: prefs)
+    monkeypatch.setattr(preferences, "save", lambda updates: prefs.update(updates))
+    monkeypatch.setattr(preferences, "get_financial_provider", lambda: "tickflow")
+    monkeypatch.setattr(preferences, "get_shares_data_provider", lambda: prefs["shares_data_provider"])
+    for name in (
+        "get_daily_data_provider", "get_adj_factor_provider", "get_minute_data_provider",
+        "get_full_minute_data_provider", "get_depth5_data_provider", "get_realtime_data_provider",
+        "get_moneyflow_data_provider", "get_lhb_data_provider", "get_margin_data_provider",
+    ):
+        monkeypatch.setattr(preferences, name, lambda n=name: "tickflow")
+    monkeypatch.setattr(settings_api, "detect_capabilities", lambda force=False: None)
+
+    app = FastAPI()
+    app.include_router(settings_api.router)
+    with TestClient(app) as client:
+        resp = client.put("/api/settings/preferences/data-providers", json={"shares_data_provider": "xtick"})
+        assert resp.status_code == 200, resp.text
+        assert resp.json()["shares_data_provider"] == "xtick"
+        assert prefs["shares_data_provider"] == "xtick"
+
+        matrix = client.get("/api/settings/capability-matrix").json()
+        shares = next(c for c in matrix["capabilities"] if c["id"] == "shares")
+        assert shares["current"] == "xtick"
+        assert shares["effective"] == "xtick"
+        assert "xtick" in {c["name"] for c in shares["candidates"]}
+
+
 def test_api_endpoint_full_minute_usable_follows_preference(monkeypatch):
     """端到端回归 (#301 用户场景): 低档位 + 已路由自定义源 → 全量分钟卡片可用。
 
