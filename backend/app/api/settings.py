@@ -854,6 +854,7 @@ def get_capability_matrix() -> dict:
             "depth5_data_provider": preferences.get_depth5_data_provider(),
             "adj_factor_provider": preferences.get_adj_factor_provider(),
             "financial_data_provider": preferences.get_financial_provider(),
+            "shares_data_provider": preferences.get_shares_data_provider(),
             "moneyflow_data_provider": preferences.get_moneyflow_data_provider(),
             "lhb_data_provider": preferences.get_lhb_data_provider(),
             "margin_data_provider": preferences.get_margin_data_provider(),

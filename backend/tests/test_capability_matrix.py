@@ -21,6 +21,7 @@ DEFAULT_CURRENT = {
     "depth5_data_provider": "tickflow",
     "realtime_data_provider": "tickflow",
     "financial_data_provider": "tickflow",
+    "shares_data_provider": "tickflow",
     "moneyflow_data_provider": "eastmoney",
     "lhb_data_provider": "eastmoney",
     "margin_data_provider": "eastmoney",
@@ -44,7 +45,7 @@ def test_registry_covers_all_routing_fields():
     assert len(set(routable)) == len(routable)
     assert {c["id"] for c in CAPABILITY_REGISTRY} == {
         "realtime", "daily", "minute", "full_minute", "depth5", "adj_factor", "financial",
-        "moneyflow", "lhb", "margin",
+        "shares", "moneyflow", "lhb", "margin",
     }
     full_minute = next(c for c in CAPABILITY_REGISTRY if c["id"] == "full_minute")
     assert full_minute["field"] == "full_minute_data_provider"
@@ -104,7 +105,7 @@ def test_matrix_without_third_party_sources(monkeypatch):
     _fake_sources(monkeypatch, [])
     matrix = build_capability_matrix(dict(DEFAULT_CURRENT), tickflow_tier="expert")
     assert matrix["tickflow_tier"] == "expert"
-    assert len(matrix["capabilities"]) == 10
+    assert len(matrix["capabilities"]) == 11
     for cap in matrix["capabilities"]:
         if cap["id"] in ("moneyflow", "lhb", "margin"):
             assert cap["candidates"] == []
@@ -158,6 +159,33 @@ def test_tickflow_candidates_filtered_by_tier(monkeypatch):
     assert caps["minute"]["tf_available"] is False
     assert caps["depth5"]["tf_available"] is False
     assert caps["financial"]["tf_available"] is False
+
+
+def test_shares_capability_follows_financial_declaring_sources(monkeypatch):
+    """shares 由声明 financial 的源一并提供 (financial 五表子集), 无需额外 shares 数据集;
+    源显式声明 shares 子集同样提供; 既无 financial 也无 shares 的源不提供 shares。"""
+    _fake_sources(
+        monkeypatch,
+        [
+            {"name": "xtick", "display_name": "XTick", "datasets": ["financial"],
+             "available": True, "status": "ok"},
+            {"name": "fuyao", "display_name": "同花顺", "datasets": ["financial"],
+             "available": True, "status": "ok"},
+            {"name": "shares_only", "display_name": "SharesOnly", "datasets": ["shares"],
+             "available": True, "status": "ok"},
+            {"name": "neither", "display_name": "Neither", "datasets": [],
+             "available": True, "status": "ok"},
+        ],
+    )
+    caps = _by_id(build_capability_matrix(dict(DEFAULT_CURRENT), tickflow_tier="expert"))
+    assert {c["name"] for c in caps["shares"]["candidates"]} == {
+        "xtick", "fuyao", "shares_only", "tickflow",
+    }
+    assert "neither" not in {c["name"] for c in caps["shares"]["candidates"]}
+    # 非 financial 表 (daily) 的候选不受 shares 子集规则影响 (tickflow 仍可供给 daily)
+    daily = _by_id(build_capability_matrix(dict(DEFAULT_CURRENT), tickflow_tier="expert"))["daily"]
+    assert {c["name"] for c in daily["candidates"]} == {"tickflow"}
+
 
 
 def test_current_tickflow_unmet_tier_flagged(monkeypatch):
@@ -341,6 +369,7 @@ def test_api_endpoint_injects_all_routing_preferences(monkeypatch):
         "depth5_data_provider": "d5-src",
         "adj_factor_provider": "adj-src",
         "financial_data_provider": "fin-src",
+        "shares_data_provider": "shares-src",
         "moneyflow_data_provider": "eastmoney",
         "lhb_data_provider": "eastmoney",
         "margin_data_provider": "eastmoney",
@@ -353,6 +382,7 @@ def test_api_endpoint_injects_all_routing_preferences(monkeypatch):
         "depth5_data_provider": "get_depth5_data_provider",
         "adj_factor_provider": "get_adj_factor_provider",
         "financial_data_provider": "get_financial_provider",
+        "shares_data_provider": "get_shares_data_provider",
         "moneyflow_data_provider": "get_moneyflow_data_provider",
         "lhb_data_provider": "get_lhb_data_provider",
         "margin_data_provider": "get_margin_data_provider",

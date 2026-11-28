@@ -53,6 +53,34 @@ def _financial_is_custom() -> bool:
     return custom_sources.provider_has_dataset(provider, "financial")
 
 
+def _shares_is_custom() -> bool:
+    """股本表当前数据源是否走 custom 同步 (custom provider.get_financials 支持 shares 表)。
+
+    custom 源的 financial 数据集历史上覆盖五表 (含 shares), 因此有 financial 数据集的
+    源即算; 若源额外声明 shares 数据集, 同样算 (DATASETS 允许 shares 子集声明)。
+    与 _financial_is_custom 同源判定, 用于把「仅可同步股本」的源纳入同步门禁,
+    避免 shares-only custom 源被财务门槛挡住而无法同步股本。
+    """
+    from app.data_providers import custom as custom_sources
+    from app.services import preferences
+    provider = preferences.get_financial_provider()
+    if provider == "tickflow":
+        return False
+    return (
+        custom_sources.provider_has_dataset(provider, "financial")
+        or custom_sources.provider_has_dataset(provider, "shares")
+    )
+
+
+def _shares_gate_open(capset: CapabilitySet) -> bool:
+    """股本同步门禁放行判定: 财务能力已满足, 或财务可自定义, 或存在可自定义的股本源。"""
+    return (
+        capset.has(Cap.FINANCIAL)
+        or _financial_is_custom()
+        or _shares_is_custom()
+    )
+
+
 def _financial_capability_label() -> str:
     """门禁日志标签: "财务数据 ← fuyao" / "…(档位不足)", 便于判断该切哪个源。"""
     from app.data_providers.capabilities import capability_gate
@@ -68,6 +96,9 @@ def _fetch_table(
 ) -> pl.DataFrame:
     """通过当前财务数据源拉取一张标准化财务表。"""
     is_custom = _financial_is_custom()
+    if table == "shares":
+        # 股本可自定义同步: custom 源 financial 覆盖五表; 或源显式声明 shares 数据集
+        is_custom = is_custom or _shares_is_custom()
     if not is_custom and not capset.has(Cap.FINANCIAL):
         logger.info("sync_%s skipped: %s 不可用", table, _financial_capability_label())
         return pl.DataFrame()
@@ -257,7 +288,7 @@ def sync_shares(data_dir: Path, capset: CapabilitySet) -> int:
 
 def sync_all(data_dir: Path, capset: CapabilitySet) -> dict[str, int]:
     """同步所有财务表。返回 {table: rows}。"""
-    if not capset.has(Cap.FINANCIAL) and not _financial_is_custom():
+    if not _shares_gate_open(capset):
         logger.info("sync_all financials skipped: %s 不可用", _financial_capability_label())
         return {}
 
@@ -338,7 +369,7 @@ class FinancialScheduler:
         # 即便 app.state.capabilities 已更新, 调度器仍报 "no FINANCIAL capability"。
         self._data_dir = data_dir
         self._capset = capset
-        if not capset.has(Cap.FINANCIAL) and not _financial_is_custom():
+        if not _shares_gate_open(capset):
             logger.info("FinancialScheduler skipped: %s 不可用", _financial_capability_label())
             return
         # 从持久化恢复上次同步时间: 重启后前端仍能显示真实最后同步时间,而非"尚未同步"
@@ -475,7 +506,7 @@ class FinancialScheduler:
         用 _is_syncing 标志防并发:若已有同步在进行,本次直接跳过,
         避免重复请求拖慢服务端 / 触发上游限流。
         """
-        if not self._capset or (not self._capset.has(Cap.FINANCIAL) and not _financial_is_custom()):
+        if not self._capset or not _shares_gate_open(self._capset):
             return {}
         with self._lock:
             if self._is_syncing:
@@ -500,7 +531,7 @@ class FinancialScheduler:
         /status 已能看到 syncing=True,无竞态窗口;同时防止快速重复点击
         启动多个后台线程。后台线程复用 _run_body 执行真正的同步逻辑。
         """
-        if not self._capset or (not self._capset.has(Cap.FINANCIAL) and not _financial_is_custom()):
+        if not self._capset or not _shares_gate_open(self._capset):
             return {"started": False, "reason": "no FINANCIAL capability"}
         with self._lock:
             if self._is_syncing:

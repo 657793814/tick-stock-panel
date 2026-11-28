@@ -2607,6 +2607,7 @@ export type ProviderField =
   | 'depth5_data_provider'
   | 'realtime_data_provider'
   | 'financial_data_provider'
+  | 'shares_data_provider'
   | 'moneyflow_data_provider'
   | 'lhb_data_provider'
   | 'margin_data_provider'
@@ -2846,6 +2847,8 @@ export interface Preferences {
   depth5_data_provider?: string
   realtime_data_provider?: string
   financial_data_provider?: string
+  /** 股本表 (financial 数据集五表之一: metrics/income/balance_sheet/cash_flow/shares) 生效源; 默认 tickflow */
+  shares_data_provider?: string
   /** 事件类能力 (tf_provides=False): TickFlow 不提供, 默认 eastmoney */
   moneyflow_data_provider?: string
   lhb_data_provider?: string
