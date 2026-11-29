@@ -875,6 +875,26 @@ def get_daily_batch(request: Request, body: dict):
     )
 
 
+def _requested_freq(raw: object) -> str:
+    """API 入口的分钟周期白名单；非法值 400，不静默按 1m 处理。
+
+    FastAPI 的 Query 默认值在测试里直调端点时仍是 Query 对象，先取 default，
+    避免把默认值误判成未知周期。
+    """
+    value = getattr(raw, "default", raw)
+    if value is None:
+        value = "1m"
+    try:
+        return kline_sync._normalize_minute_freq(str(value))
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+def _freq_kwargs(freq: str) -> dict:
+    """1m 保持旧调用签名，兼容测试替身与既有扩展调用方。"""
+    return {"freq": freq} if freq != "1m" else {}
+
+
 @router.post("/minute-batch")
 def get_minute_batch(request: Request, body: dict):
     """批量获取多只股票某天的分钟K (分时图用)。
@@ -890,6 +910,7 @@ def get_minute_batch(request: Request, body: dict):
     from app.tickflow.capabilities import Cap
 
     symbols: list[str] = body.get("symbols", [])
+    freq = _requested_freq(body.get("freq", "1m"))
     trade_date_str: str | None = body.get("date")
     # 增量响应: since (ISO datetime) 之前的K不回传, 客户端本地缓存合并。
     # since 应传客户端已持有的最后一根时间 — 形成中的动态K >= since, 每轮覆盖。
@@ -955,29 +976,32 @@ def get_minute_batch(request: Request, body: dict):
     etf_set = repo.get_etf_symbol_set()
     stock_syms = [s for s in symbols if s not in etf_set]
     etf_syms = [s for s in symbols if s in etf_set]
-    df_local = repo.get_minute_batch(stock_syms, trade_date)
+    df_local = repo.get_minute_batch(stock_syms, trade_date, **_freq_kwargs(freq))
     if etf_syms:
-        df_etf = repo.get_minute_batch(etf_syms, trade_date, asset_type="etf")
+        df_etf = repo.get_minute_batch(
+            etf_syms, trade_date, asset_type="etf", **_freq_kwargs(freq),
+        )
         if df_local.is_empty():
             df_local = df_etf
         elif not df_etf.is_empty():
             df_local = pl.concat([df_local, df_etf], how="diagonal_relaxed")
 
-    # 期望条数 (盘中按当前时刻估算, 盘后 240)
+    # 期望条数 (盘中按当前时刻估算, 盘后按周期换算)
+    bars_per_day = {"1m": 240, "5m": 48, "15m": 16, "30m": 8, "60m": 4}[freq]
+    minute_step = int(freq[:-1])
     now = cn_now()
     h, m = now.hour, now.minute
-    if trade_date != cn_today():
-        expected = 240
-    elif h < 9 or (h == 9 and m < 30):
-        expected = 0
-    elif h < 11 or (h == 11 and m <= 30):
-        expected = (h - 9) * 60 + m - 30
-    elif h < 13:
-        expected = 120
-    elif h < 15:
-        expected = 120 + (h - 13) * 60 + m
-    else:
-        expected = 240
+    elapsed = 0
+    if trade_date == cn_today():
+        if 9 <= h < 11 or (h == 11 and m <= 30):
+            elapsed = (h - 9) * 60 + m - 30
+        elif h < 13:
+            elapsed = 120
+        elif h < 15:
+            elapsed = 120 + (h - 13) * 60 + m
+        else:
+            elapsed = 240
+    expected = min(bars_per_day, max(0, elapsed // minute_step)) if trade_date == cn_today() else bars_per_day
 
     # 本地状态分类 (补拉已改为取到即落盘, 完整性判定随之收紧):
     # - fresh:  根数 >= 期望-2 (时间边界容差), 直接用本地。原 0.9 比例阈值会让
@@ -987,7 +1011,7 @@ def get_minute_batch(request: Request, body: dict):
     #           与前部的洞 (首根显著晚于开盘 — 盘中重启/停机跨开盘的残留,
     #           连续的尾部K会被增量锚定锁死, 同样必须全天重拉)。
     # - stale:  仅尾部落后 → 增量拉, 请求量从"每轮全天"降为"每轮一根"量级。
-    _LUNCH_GAP_MIN = 91  # 11:30 → 13:01
+    lunch_gap_min = 90 // minute_step + 1  # 11:30 → 13:01（按周期折算）
     # 前部洞基准: 开盘后 6 分钟 (容许无集合竞价K的数据源)。晚开/停牌复牌的票
     # 也会命中 → 全天拉幂等, 至多多一次批量请求, 与中间洞同一代价模型。
     day_open_floor = datetime(trade_date.year, trade_date.month, trade_date.day, 9, 36, 0)
@@ -996,7 +1020,7 @@ def get_minute_batch(request: Request, body: dict):
         if not sub.is_empty() and sub["datetime"][0] > day_open_floor:
             return True
         gaps = sub["datetime"].diff().dt.total_minutes().drop_nulls()
-        return gaps.filter((gaps != 1) & (gaps != _LUNCH_GAP_MIN)).len() > 0
+        return gaps.filter((gaps != minute_step) & (gaps != lunch_gap_min)).len() > 0
 
     result: dict[str, pl.DataFrame] = {}
     full_pull: list[str] = []          # 无数据或中间有洞 → 全天拉
@@ -1057,7 +1081,7 @@ def get_minute_batch(request: Request, body: dict):
         qs = getattr(request.app.state, "quote_service", None)
         df_live = pull(repo, sym_list, asset_type=asset, start=start, end=session_end,
                        batch_size=lim.batch, rpm=lim.rpm, raw_basis=raw_basis,
-                       on_updated=qs.notify_data_updated if qs else None)
+                       **_freq_kwargs(freq), on_updated=qs.notify_data_updated if qs else None)
         if df_live.is_empty():
             return
         if raw_basis:
@@ -1127,8 +1151,10 @@ def get_minute_range(
     request: Request,
     symbol: str = Query(..., description="标的代码"),
     days: int = Query(10, ge=1, le=20, description="最近交易日数量"),
+    freq: str = Query("1m", pattern="^(1m|5m|15m|30m|60m)$", description="分钟周期"),
 ):
     """读取单只标的最近 N 个已落库交易日的分钟 K。"""
+    freq = _requested_freq(freq)
     import polars as pl
 
     repo = request.app.state.repo
@@ -1143,6 +1169,7 @@ def get_minute_range(
         "name": stock_info.get("name"),
         "asset_type": asset_type,
         "requested_days": days,
+        "freq": freq,
     }
 
     # 指数分钟 K 不落本地仓库, 最新分时仍由 /api/index/minute 实时读取。
@@ -1155,7 +1182,9 @@ def get_minute_range(
 
     end = cn_today()
     start = end - timedelta(days=days * 3 + 20)
-    minute = repo.get_minute_range([symbol], start, end, asset_type=asset_type)
+    minute = repo.get_minute_range(
+        [symbol], start, end, asset_type=asset_type, **_freq_kwargs(freq),
+    )
     if minute.is_empty() or "datetime" not in minute.columns:
         return _gzip_payload(
             request,
@@ -1207,6 +1236,7 @@ def get_minute(
     symbol: str = Query(..., description="标的代码"),
     trade_date: date | None = Query(None, alias="date", description="交易日期, 默认最新"),
     live: bool = Query(False, description="当日盘中跳过本地优先, 直接实时拉取(个股详情分时轮询用)"),
+    freq: str = Query("1m", pattern="^(1m|5m|15m|30m|60m)$", description="分钟周期"),
 ):
     """读取某只股票某天的分钟 K 线。
 
@@ -1217,6 +1247,7 @@ def get_minute(
       盘中分钟增量落盘的本地分区按 ≥60s 轮次更新, 90% 完整度启发式会让
       详情分时图停在上一增量轮, 与行情列表的节奏脱节
     """
+    freq = _requested_freq(freq)
     repo = request.app.state.repo
     capset = request.app.state.capabilities
     raw_basis = minute_adjust.minute_basis_is_raw(repo.store.data_dir)
@@ -1249,7 +1280,7 @@ def get_minute(
         trade_date = cn_today()
         df = kline_sync.fetch_minute_single(
             symbol, trade_date, asset_type=asset_type, capset=capset,
-            raw_basis=raw_basis,
+            raw_basis=raw_basis, **_freq_kwargs(freq),
         )
         if raw_basis:
             df = minute_adjust.apply_minute_adjustment(df, repo.store.data_dir, asset_type)
@@ -1284,7 +1315,7 @@ def get_minute(
         # 时段边界)则落回下方本地优先路径。
         live_df = kline_sync.fetch_minute_single(
             symbol, trade_date, asset_type=asset_type, capset=capset,
-            raw_basis=raw_basis,
+            raw_basis=raw_basis, **_freq_kwargs(freq),
         )
         if not live_df.is_empty():
             if raw_basis:
@@ -1302,7 +1333,7 @@ def get_minute(
                 pref_key="minute_batch_compress",
             )
 
-    df = repo.get_minute(symbol, trade_date, asset_type=asset_type)
+    df = repo.get_minute(symbol, trade_date, asset_type=asset_type, **_freq_kwargs(freq))
 
     # 完整交易日应有 240 条分钟K；如果是今天(盘中)，期望条数按已交易分钟估算
     expected = 240
@@ -1359,7 +1390,7 @@ def get_minute(
     # 本地无数据 (或当日盘中数据落后) → 从当前有效分钟源实时拉取
     live_df = kline_sync.fetch_minute_single(
         symbol, trade_date, asset_type=asset_type, capset=capset,
-        raw_basis=raw_basis,
+        raw_basis=raw_basis, **_freq_kwargs(freq),
     )
     if raw_basis and not live_df.is_empty():
         live_df = minute_adjust.apply_minute_adjustment(
@@ -1441,6 +1472,7 @@ async def sync_minute(request: Request):
         request.app.state.capabilities,
         override_days=body.get("days"),
         extend_flag=body.get("extend"),
+        freq=_requested_freq(body.get("freq", "1m")),
     )
 
 
@@ -1484,9 +1516,12 @@ async def repair_minute_gaps(request: Request, body: dict):
 
 async def trigger_minute_sync(
     repo, capset, *, override_days=None, extend_flag=None, repair_symbols: list[str] | None = None,
-    repair_targets: dict[date, list[str]] | None = None,
+    repair_targets: dict[date, list[str]] | None = None, freq: str = "1m",
 ) -> dict:
     """复用分钟同步的分块落盘、容量限制和取消机制; 缺口补拉限定标的且强制回溯。"""
+    freq = _requested_freq(freq)
+    if freq != "1m" and (repair_symbols is not None or repair_targets):
+        raise HTTPException(status_code=400, detail="缺口体检/补拉仅支持 1m 周期")
     import asyncio
 
     from app.api.data import invalidate_storage_cache
@@ -1564,7 +1599,7 @@ async def trigger_minute_sync(
                             on_chunk(0, 1, day.isoformat())
                             added += kline_sync.sync_and_persist_minute(
                                 group, repo, capset, repair_date=day, asset_type="stock", on_chunk_done=on_chunk,
-                                expected_source=source,
+                                expected_source=source, **_freq_kwargs(freq),
                             )
                             remaining += minute_gaps.count_remaining_gaps(
                                 repo.store.data_dir / "kline_minute", day, group, cn_now(),
@@ -1578,18 +1613,19 @@ async def trigger_minute_sync(
                         extend_backward=extend_backward,
                         force_full_days=repair_symbols is not None,
                         on_chunk_done=_on_chunk,
+                        **_freq_kwargs(freq),
                     )
                     return {"minute_rows": written}
                 finally:
                     if repair_symbols is not None:
                         # 补拉分块已写入的数据在失败/取消后也要可见, 刷新仍占用原执行槽。
-                        _refresh_single_view(repo, "kline_minute")
+                        _refresh_single_view(repo, kline_sync._minute_view_name("stock", freq))
 
             result = await loop.run_in_executor(_long_task_executor, run_with_capacity, job_id, _run)
             if repair_symbols is None:
                 from app.jobs.daily_pipeline import _refresh_single_view
 
-                _refresh_single_view(repo, "kline_minute")
+                _refresh_single_view(repo, kline_sync._minute_view_name("stock", freq))
 
             written = result["minute_rows"]
             if repair_targets:
@@ -1626,6 +1662,7 @@ async def sync_minute_single(request: Request, body: dict):
     symbol = body.get("symbol", "").strip()
     if not symbol:
         raise HTTPException(status_code=400, detail="symbol 不能为空")
+    freq = _requested_freq(body.get("freq", "1m"))
 
     requested_days = body.get("days")
     if requested_days is not None:
@@ -1652,11 +1689,12 @@ async def sync_minute_single(request: Request, body: dict):
     qs = getattr(request.app.state, "quote_service", None)
     written = await anyio.to_thread.run_sync(lambda: sync_history(
         repo, capset, symbol, asset_type, days, on_updated=qs.notify_data_updated if qs else None,
+        **_freq_kwargs(freq),
     ))
 
     # 刷新视图
     from app.jobs.daily_pipeline import _refresh_single_view
-    _refresh_single_view(repo, "kline_etf_minute" if asset_type == "etf" else "kline_minute")
+    _refresh_single_view(repo, kline_sync._minute_view_name(asset_type, freq))
 
     return {"status": "ok", "symbol": symbol, "rows": written}
 

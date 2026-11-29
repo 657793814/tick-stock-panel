@@ -114,6 +114,14 @@ GOLDEN_COLUMNS: list[dict] = [
     {"id": "margin_buy_ratio", "label": "融资买入占比", "group": "融资融券", "desc": "当日融资买入额 / 流通市值(%), 杠杆资金当日强度"},
     {"id": "margin_net_5d_ratio", "label": "5日融资净买占比", "group": "融资融券", "desc": "近5日融资净买入额 / 流通市值(%), 杠杆资金边际方向"},
     {"id": "margin_short_ratio", "label": "融券余额占比", "group": "融资融券", "desc": "融券余额 / 流通市值(%), 做空压力存量"},
+    {"id": "pe_ttm", "label": "市盈率TTM(日频)", "group": "估值", "desc": "日频滚动市盈率, 负值代表亏损; 与 pb_latest 的时点口径不同"},
+    {"id": "pb_mrq", "label": "市净率MRQ(日频)", "group": "估值", "desc": "日频最新报告期市净率"},
+    {"id": "ps_ttm", "label": "市销率TTM(日频)", "group": "估值", "desc": "日频滚动市销率"},
+    {"id": "pcf_ttm", "label": "市现率TTM(日频)", "group": "估值", "desc": "日频滚动市现率(经营现金流口径)"},
+    {"id": "st_flag", "label": "ST标记", "group": "风险警示", "desc": "当日是否 ST/*ST (1/0); 已收录区间内未命中为 0"},
+    {"id": "sw_l1_code", "label": "申万一级行业代码", "group": "行业变迁", "desc": "申万行业归属变迁史的 6 位一级代码 (如 480000), 按计入日生效"},
+    {"id": "sw_l2_code", "label": "申万二级行业代码", "group": "行业变迁", "desc": "申万行业归属变迁史的 6 位二级代码 (如 480300), 按计入日生效"},
+    {"id": "is_listed", "label": "是否在市", "group": "上市状态", "desc": "上市日起 1, 退市次日起 0; 无生命周期记录为空"},
 ]
 
 GOLDEN_VIRTUAL_DEPS: dict[str, frozenset[str]] = {
@@ -245,12 +253,12 @@ def test_scoring_warmup_snapshot() -> None:
 
 def test_catalog_counts_and_kinds() -> None:
     specs = all_factors()
-    assert len(specs) == 90
-    assert len({spec.id for spec in specs}) == 90  # id 唯一
+    assert len(specs) == 98
+    assert len({spec.id for spec in specs}) == 98  # id 唯一
     virtual = [spec for spec in specs if spec.kind == "virtual"]
     assert len(virtual) == 52  # ma/ema 10 + 原有 26 + 扩充批次 16
     financial = [spec for spec in specs if spec.pit]
-    assert len(financial) == 20  # 财务 13 + 龙虎榜 3 + 两融 4
+    assert len(financial) == 28  # 财务 13 + 龙虎榜 3 + 两融 4 + 估值/ST/行业/上市 8
     assert all(spec.pit_source == "financial_announce" for spec in financial)
     assert all(spec.asset_types == frozenset({"stock"}) for spec in financial)
 
@@ -276,7 +284,7 @@ def test_get_factor_and_dependencies() -> None:
 def test_asset_type_filter() -> None:
     stock = all_factors(asset_type="stock")
     etf = all_factors(asset_type="etf")
-    assert len(stock) == 90
+    assert len(stock) == 98
     assert len(etf) == 70  # 财务/事件 20 项仅股票
 
 
@@ -324,7 +332,7 @@ def test_factors_api_contract() -> None:
     assert response.status_code == 200
     payload = response.json()
     factors = payload["factors"]
-    assert len(factors) == 90
+    assert len(factors) == 98
     first = factors[0]
     assert first["id"] == "momentum_5d"
     assert first["kind"] == "base"

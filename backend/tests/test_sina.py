@@ -3,7 +3,7 @@
 覆盖: 代码映射、行情 GB18030 行解析、股本/财务时点字段、报表 TSV / 指标 HTML /
 股本结构 / 公告日期解析、K 线单位与窗口过滤、公告门控财务 canonical、估值字段透传、
 百分数→小数、五档量股→手、时间戳北京墙钟、全市场分页、按标的补拉、指数补拉失败语义、
-请求失败 fail-closed、datasets 边界、能力矩阵候选归属。
+请求失败 fail-closed、datasets 边界、能力矩阵候选归属、qfq/hfq → 单事件 ex_factor 反推。
 全部使用固定样本与假客户端, 不依赖真实网络。
 """
 from __future__ import annotations
@@ -14,9 +14,11 @@ import polars as pl
 import pytest
 
 from app.data_providers import custom as custom_sources
+from app.data_providers.base import ProviderRequestError
 from app.data_providers.capabilities import build_capability_matrix
 from app.plugins.sina import provider as sina_provider
 from app.plugins.sina.client import (
+    SinaClient,
     SinaError,
     _to_float,
     from_code,
@@ -36,6 +38,7 @@ from app.plugins.sina.client import (
 from app.plugins.sina.provider import (
     SinaProvider,
     _depth_row,
+    _ex_factors_from_sina,
     _market_row,
     _quote_row,
 )
@@ -247,7 +250,7 @@ def test_datasets_and_raw_profile():
     assert provider.name == "sina"
     assert provider.builtin is True
     assert set(provider.config.datasets) == {
-        "realtime", "depth5", "daily", "minute", "full_minute", "financial",
+        "realtime", "depth5", "daily", "minute", "full_minute", "financial", "adj_factor",
     }
     # raw 为原始解析直取接口, 路由能力由 plugin.yaml 的 datasets 声明
     client = _FakeClient(profiles={"600519.SH": {"pinyin": "gzmt"}})
@@ -436,13 +439,13 @@ def test_raw_financial_shares_valuation_passthrough(monkeypatch):
 
 
 def test_capability_matrix_candidates(monkeypatch):
-    """新浪六项能力进候选, 除权因子与事件类能力不进。"""
+    """新浪七项能力进候选 (含除权因子), 事件类能力不进。"""
     monkeypatch.setattr(
         custom_sources, "list_plugins",
         lambda: [{
             "name": "sina", "display_name": "新浪财经",
             "datasets": [
-                "realtime", "depth5", "daily", "minute", "full_minute", "financial",
+                "realtime", "depth5", "daily", "minute", "full_minute", "financial", "adj_factor",
             ],
             "available": True, "status": "ok",
         }],
@@ -461,9 +464,9 @@ def test_capability_matrix_candidates(monkeypatch):
         "margin_data_provider": "eastmoney",
     }
     caps = {c["id"]: c for c in build_capability_matrix(current, tickflow_tier="none")["capabilities"]}
-    for cap_id in ("realtime", "depth5", "daily", "minute", "full_minute", "financial"):
+    for cap_id in ("realtime", "depth5", "daily", "minute", "full_minute", "financial", "adj_factor"):
         assert "sina" in [c["name"] for c in caps[cap_id]["candidates"]]
-    for cap_id in ("adj_factor", "moneyflow", "lhb", "margin"):
+    for cap_id in ("moneyflow", "lhb", "margin"):
         assert "sina" not in [c["name"] for c in caps[cap_id]["candidates"]]
     assert caps["realtime"]["usable"] is True
     assert caps["depth5"]["usable"] is True
@@ -617,3 +620,84 @@ def test_financials_without_announce_mapping_are_empty(monkeypatch):
     )
     frame = _provider_with(client).get_financials("income", ["601998.SH"], latest_only=False)
     assert frame.is_empty()
+
+
+# ---- 复权因子: 新浪 qfq/hfq → 项目单事件 ex_factor ----
+
+_QFQ_SAMPLE = [
+    {"date": "2020-01-02", "factor": 1.5},
+    {"date": "2022-01-02", "factor": 1.2},
+    {"date": "2024-01-02", "factor": 1.0},
+]
+_HFQ_SAMPLE = [
+    {"date": "2020-01-02", "factor": 2.6666667},
+    {"date": "2022-01-02", "factor": 3.3333333},
+    {"date": "2024-01-02", "factor": 4.0},
+]
+
+
+def test_ex_factors_from_sina_matches_forward_adjustment():
+    events = _ex_factors_from_sina(_QFQ_SAMPLE, _HFQ_SAMPLE)
+    assert [d.isoformat() for d, _ in events] == ["2020-01-02", "2022-01-02", "2024-01-02"]
+    ex = [factor for _, factor in events]
+    assert ex[0] == pytest.approx(4.0 / 1.5)
+    assert ex[1] == pytest.approx(1.25)
+    assert ex[2] == pytest.approx(1.2)
+
+    # 项目前复权比例 cum/T 应逐点等于 1/qfq, 否则口径反推错误
+    cum = 1.0
+    for factor, qfq in zip(ex, _QFQ_SAMPLE, strict=True):
+        cum *= factor
+        assert cum / 4.0 == pytest.approx(1.0 / qfq["factor"])
+
+
+def test_ex_factors_rejects_unpaired_series():
+    with pytest.raises(ValueError):
+        _ex_factors_from_sina(_QFQ_SAMPLE, [{"date": "1990-01-01", "factor": 1.0}])
+
+
+def test_sina_client_adjust_factors_parses_trailing_comment(monkeypatch):
+    from types import SimpleNamespace
+
+    payload = (
+        'var sh600519qfq={"data":[{"d":"2024-01-02","f":"1.0"},'
+        '{"d":"2022-01-02","f":"1.2"}]}; /* base64 */ noise'
+    )
+    monkeypatch.setattr(SinaClient, "_get", lambda self, url, params=None: SimpleNamespace(text=payload))
+    rows = SinaClient().adjust_factors("600519.SH", "qfq")
+    assert [row["date"] for row in rows] == ["2022-01-02", "2024-01-02"]
+    assert rows[0]["factor"] == 1.2
+
+
+def test_provider_adj_factors_filters_and_skips_unsupported(monkeypatch):
+    class AdjustClient:
+        def adjust_factors(self, symbol, kind):
+            assert symbol in {"600519.SH", "920000.BJ"}
+            if symbol.endswith(".BJ"):
+                raise SinaError("404")
+            return _QFQ_SAMPLE if kind == "qfq" else _HFQ_SAMPLE
+
+    provider = SinaProvider()
+    monkeypatch.setattr(provider, "_get_client", lambda: AdjustClient())
+    frame = provider.get_adj_factors(
+        ["600519.SH", "920000.BJ"],
+        datetime(2019, 1, 1), datetime(2023, 12, 31),
+    )
+    assert frame["symbol"].to_list() == ["600519.SH", "600519.SH"]
+    assert frame["trade_date"].to_list() == [date(2020, 1, 2), date(2022, 1, 2)]
+    assert frame["ex_factor"][0] == pytest.approx(4.0 / 1.5)
+    assert frame["ex_factor"][1] == pytest.approx(1.25)
+
+    # 基金/指数不走等比因子口径, 直接给空帧, 不伪造
+    assert provider.get_adj_factors(["510300.SH"], None, None, asset_type="etf").is_empty()
+
+
+def test_provider_adj_factor_request_error_fails_closed(monkeypatch):
+    class BrokenClient:
+        def adjust_factors(self, symbol, kind):
+            raise SinaError("boom")
+
+    provider = SinaProvider()
+    monkeypatch.setattr(provider, "_get_client", lambda: BrokenClient())
+    with pytest.raises(ProviderRequestError):
+        provider.get_adj_factors(["600519.SH"], None, None)

@@ -22,7 +22,7 @@ from bisect import bisect_left
 from collections.abc import Sequence
 from dataclasses import dataclass, field
 from datetime import date, timedelta
-from itertools import combinations
+from itertools import combinations, islice
 from typing import Any, Literal
 
 import hashlib
@@ -1353,14 +1353,9 @@ def is_oos_transfer_distribution(
     total_combos = math.comb(n, half)
     rng = np.random.default_rng(seed)
     if total_combos <= max_combinations:
-        splits = list(itertools.combinations(range(n), half))
+        splits = list(combinations(range(n), half))
     else:
-        import itertools as _itertools
-
-        splits = _itertools.islice(
-            _itertools.combinations(range(n), half),
-            max_combinations,
-        )
+        splits = list(islice(combinations(range(n), half), max_combinations))
     logits = np.empty(len(splits), dtype=np.float64)
     for idx, j_indices in enumerate(splits):
         j_set = set(j_indices)

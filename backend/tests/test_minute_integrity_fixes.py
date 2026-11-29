@@ -143,6 +143,9 @@ def _gate_env(monkeypatch, *, healthy: bool | None):
     monkeypatch.setattr(kline_api, "cn_today", lambda: _BJ)
     monkeypatch.setattr(kline_api, "cn_now", lambda: datetime(_BJ.year, _BJ.month, _BJ.day, 15, 0))
     monkeypatch.setattr(kline_api, "in_continuous_session", lambda: True)
+    # 本用例只验证「无 Pro+ 且服务不可用」的 403 分支; 本机设置可能已把分钟源
+    # 切到插件 (如腾讯), 那会走另一条放行分支, 因此显式固定为无权限。
+    monkeypatch.setattr(kline_api, "_minute_allowed", lambda _capset: False)
 
     repo = MagicMock()
     repo.get_etf_symbol_set.return_value = set()

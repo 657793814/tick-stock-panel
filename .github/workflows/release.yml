@@ -35,6 +35,7 @@ jobs:
   # 第一步: 过滤出本次要构建的平台
   prepare:
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     outputs:
       matrix: ${{ steps.filter.outputs.matrix }}
       ver: ${{ steps.filter.outputs.ver }}
@@ -91,6 +92,9 @@ jobs:
   build:
     needs: prepare
     runs-on: ${{ matrix.os }}
+    # PyInstaller 三平台打包正常在 20 分钟内; 卡死(尤其 Windows 杀软扫描)时
+    # 不该白占 6 小时默认上限
+    timeout-minutes: 90
     strategy:
       fail-fast: false   # 单平台失败不影响其他平台
       matrix: ${{ fromJson(needs.prepare.outputs.matrix) }}
@@ -291,6 +295,7 @@ jobs:
     # "今天发 Windows, 明天补 mac" 的分批发布: 每次按当前 Release 全量重建)。
     if: ${{ !cancelled() && needs.build.result != 'skipped' }}
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - name: 生成并上传 latest.json
         env:

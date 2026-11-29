@@ -5,7 +5,8 @@
   - depth5:       hq 行 [10..29] 自带买卖五档, 量单位股 → 项目契约手;
   - daily/minute: CN_MarketData.getKLineData 单标的 count 模式 (原始价, 股→手);
   - full_minute:  逐标的 1m 当日窗口 (无批量端点, 修复轮 + 增量轮);
-  - financial:    三大报表 + 财务指标 + 股本历史, 报告期按财报公告日门控。
+  - financial:    三大报表 + 财务指标 + 股本历史, 报告期按财报公告日门控;
+  - adj_factor:   新浪 qfq/hfq 累计因子 → 项目单事件 ex_factor (仅沪深个股, 北交所无因子)。
 
 口径 (CONTRIBUTING §3):
   - hq 行 [8]/[9] 成交量股/成交额元; [10..29] 五档量股 → /100 转手;
@@ -13,12 +14,15 @@
   - K 线 volume 为股 → /100 转手; 分钟 amount 为元原值透传, 日线 amount 由股数×收盘价推算;
   - 财务因子严格晚于 announce_date 生效 → 无公告映射的报告期不产出, 不拿报告期冒充公告日;
   - 股本结构万股 → 股 (×10000), 变动日期作 period_end, 公告日期作门控;
+  - 新浪 qfq 是累计除数、hfq 是累计乘数, 两者同日乘积为全期总因子;
+    项目 ex_factor 为单事件前收/除权参考价比, 由相邻 qfq 因子反推, 首事件用总因子推得;
   - 上游失败抛 ProviderRequestError, 不跨源静默回退, 不返回伪空数据。
 """
 from __future__ import annotations
 
 import contextlib
 import logging
+import math
 import time
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass
@@ -43,7 +47,7 @@ from app.plugins.sina.client import (
 
 logger = logging.getLogger(__name__)
 
-_DATASETS = ("realtime", "depth5", "daily", "minute", "full_minute", "financial")
+_DATASETS = ("realtime", "depth5", "daily", "minute", "full_minute", "financial", "adj_factor")
 _BATCH_LIMIT = 50
 _MARKET_NUM = 80
 _MARKET_MAX_PAGES = 200  # 200×80=16000 只, 超出即停止并告警, 防止上游异常导致无限循环
@@ -60,6 +64,9 @@ _MINUTE_SCHEMA = {
     "symbol": pl.String, "datetime": pl.Datetime("us"),
     "open": pl.Float64, "high": pl.Float64, "low": pl.Float64, "close": pl.Float64,
     "volume": pl.Float64, "amount": pl.Float64,
+}
+_ADJ_SCHEMA = {
+    "symbol": pl.String, "trade_date": pl.Date, "ex_factor": pl.Float64,
 }
 _DAILY_SLICE_DAYS = 360    # 约 250 根/片, 避免 datalen 截断 (实测上限 1800)
 _DAILY_MAX_COUNT = 400
@@ -180,6 +187,45 @@ def _daily_slices(start_d: date, end_d: date) -> list[tuple[date, date]]:
         slices.append((cursor, slice_end))
         cursor = slice_end + timedelta(days=1)
     return slices
+
+
+def _ex_factors_from_sina(qfq: list[dict], hfq: list[dict]) -> list[tuple[date, float]]:
+    """把新浪累计 qfq/hfq 因子反推为项目单事件 ex_factor。
+
+    新浪口径: 前复权价 = raw / qfq(d), 后复权价 = raw × hfq(d), 同日 qfq×hfq = 全期总因子 T。
+    项目口径: 前复权价 = raw × cum(d) / T, cum(d) = 截至该日的 ex_factor 连乘。
+
+    因此 cum(d) = T / qfq(d), 且:
+      首事件 ex = T / qfq(d1)
+      后续事件 ex = qfq(d_prev) / qfq(d)
+    """
+    if not qfq or not hfq:
+        return []
+    hfq_by_date = {row["date"]: row["factor"] for row in hfq}
+    products = sorted(
+        row["factor"] * hfq_by_date[row["date"]]
+        for row in qfq if row["date"] in hfq_by_date
+    )
+    if not products:
+        raise ValueError("新浪 qfq/hfq 因子没有可比对的日期")
+    mid = len(products) // 2
+    total = products[mid] if len(products) % 2 else (products[mid - 1] + products[mid]) / 2
+    if not math.isfinite(total) or total <= 0:
+        raise ValueError("新浪复权因子总系数为非法值")
+    out: list[tuple[date, float]] = []
+    prev_factor: float | None = None
+    for row in qfq:
+        factor = row["factor"]
+        ex = total / factor if prev_factor is None else prev_factor / factor
+        if not math.isfinite(ex) or ex <= 0:
+            raise ValueError(f"新浪复权因子推导异常: date={row['date']} ex={ex}")
+        try:
+            trade_date = date.fromisoformat(row["date"])
+        except ValueError as exc:
+            raise ValueError(f"新浪复权因子日期异常: {row['date']}") from exc
+        out.append((trade_date, ex))
+        prev_factor = factor
+    return out
 
 
 def _market_row(row: dict) -> dict | None:
@@ -376,6 +422,12 @@ class SinaProvider:
         if kind == "financial_canonical":
             table = str(params.get("table") or "")
             return self.get_financials(table, [symbol] if symbol else [], latest_only=False)
+        if kind == "adjust_factors":
+            client = self._get_client()
+            return {
+                "qfq": client.adjust_factors(symbol, "qfq"),
+                "hfq": client.adjust_factors(symbol, "hfq"),
+            }
         raise SinaError(f"未知新浪接口类型: {kind}")
 
     # ---- realtime / depth5 ----
@@ -670,6 +722,58 @@ class SinaProvider:
                 logger.info("新浪全量分钟增量进度: %d/%d", j + 1, len(targets))
             time.sleep(_KLINE_INTERVAL_S)
         return pl.concat(out, how="diagonal_relaxed") if out else pl.DataFrame(schema=_MINUTE_SCHEMA)
+
+    # ---- adj_factor ----
+
+    def get_adj_factors(
+        self,
+        symbols: list[str],
+        start_time: datetime | None,
+        end_time: datetime | None,
+        asset_type: str = "stock",
+        on_chunk_done: Callable[[int, int], None] | None = None,
+    ) -> pl.DataFrame:
+        """新浪 qfq/hfq → 项目单事件 ex_factor (仅沪深个股)。
+
+        北交所上游无复权因子文件 (404), 明确跳过并告警, 不用沪深因子顶替。
+        基金的 s/u 等差折算口径与项目等比因子不同, 同样不产出。
+        """
+        if not symbols or asset_type != "stock":
+            if on_chunk_done:
+                on_chunk_done(0, 0)
+            return pl.DataFrame(schema=_ADJ_SCHEMA)
+        client = self._get_client()
+        start_d = start_time.date() if start_time is not None else None
+        end_d = end_time.date() if end_time is not None else None
+        rows: list[dict] = []
+        for i, symbol in enumerate(symbols):
+            code = to_code(symbol, asset_type)
+            if code is None or code.startswith("bj"):
+                logger.warning("新浪复权因子不支持该标的, 跳过: %s", symbol)
+            else:
+                try:
+                    qfq = client.adjust_factors(symbol, "qfq")
+                    hfq = client.adjust_factors(symbol, "hfq")
+                except SinaError as exc:
+                    raise ProviderRequestError(f"新浪复权因子 {symbol} 请求失败: {exc}") from None
+                try:
+                    events = _ex_factors_from_sina(qfq, hfq)
+                except ValueError as exc:
+                    raise ProviderRequestError(f"新浪复权因子 {symbol} 口径异常: {exc}") from None
+                for trade_date, ex_factor in events:
+                    if start_d is not None and trade_date < start_d:
+                        continue
+                    if end_d is not None and trade_date > end_d:
+                        continue
+                    rows.append({
+                        "symbol": symbol,
+                        "trade_date": trade_date,
+                        "ex_factor": ex_factor,
+                    })
+                time.sleep(_KLINE_INTERVAL_S)
+            if on_chunk_done:
+                on_chunk_done(i + 1, len(symbols))
+        return pl.DataFrame(rows, schema=_ADJ_SCHEMA)
 
     # ---- financial ----
 

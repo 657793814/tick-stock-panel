@@ -9,7 +9,7 @@ import pytest
 from app.api import kline as kline_api
 from app.data_providers.base import ProviderRequestError
 from app.plugins.tencent import client as tclient
-from app.plugins.tencent.provider import TencentProvider, _minute_rows, _real_row
+from app.plugins.tencent.provider import TencentProvider, _daily_rows, _minute_rows, _real_row
 
 
 def test_code_mapping_for_all_markets():
@@ -255,3 +255,61 @@ def test_iter_daily_slices_long_windows(monkeypatch):
     assert all(count <= 700 for count, _ in calls)
     assert all(fq == "" for _, fq in calls)  # 路由口径: 不复权
     assert set(frame["symbol"].unique().to_list()) == {"600519.SH"}
+
+
+# ---------------------------------------------------------------------------
+# a-stock-data 口径借鉴: 科创板成交量单位、多周期直取与失败隔离
+# ---------------------------------------------------------------------------
+
+def test_kline_volume_for_star_market_is_shares():
+    """科创板 688/689 的 K 线量上游给股, provider 边界归一为手; 588 ETF 不受影响。"""
+    minute_raw = [["202611271500", "10", "11", "12", "9", "44600", {}, "0.36"]]
+    daily_raw = [["2026-11-27", "10", "11", "12", "9", "44600"]]
+
+    minute = _minute_rows("688981.SH", minute_raw, None, None)[0]
+    assert minute["volume"] == 446.0
+    assert minute["amount"] == pytest.approx(446.0 * 100 * 11)
+
+    daily = _daily_rows("688981.SH", daily_raw, None, None)[0]
+    assert daily["volume"] == 446.0
+    assert daily["amount"] == pytest.approx(446.0 * 100 * 11)
+
+    # 科创板 ETF (588) 不在例外范围, 上游已是手, 不得再除 100
+    assert _minute_rows("588200.SH", minute_raw, None, None)[0]["volume"] == 44600.0
+
+
+def test_client_minute_kline_rejects_unknown_freq():
+    with pytest.raises(tclient.TencentError):
+        tclient.TencentClient().minute_kline("sh600519", "2m")
+
+
+def test_provider_raw_minute_bars_returns_normalized_multi_freq(monkeypatch):
+    provider = TencentProvider()
+    calls: list[tuple[str, str]] = []
+
+    def fake_minute_kline(code, freq, count):
+        calls.append((code, freq))
+        return [["202611271500", "10", "11", "12", "9", "44600", {}, "0.36"]]
+
+    monkeypatch.setattr(provider, "_get_client", lambda: SimpleNamespace(minute_kline=fake_minute_kline))
+    rows = provider.raw("minute_bars", {"symbol": "688981.SH", "freq": "5m", "count": 320})
+    assert calls == [("sh688981", "5m")]
+    assert len(rows) == 1
+    assert rows[0]["freq"] == "5m"
+    assert rows[0]["volume"] == 446.0
+    assert rows[0]["datetime"] == datetime(2026, 11, 27, 15, 0)
+
+
+def test_provider_raw_minute_bars_rejects_bad_freq_and_symbol(monkeypatch):
+    provider = TencentProvider()
+    monkeypatch.setattr(provider, "_get_client", lambda: SimpleNamespace(minute_kline=lambda *a, **k: []))
+    with pytest.raises(tclient.TencentError):
+        provider.raw("minute_bars", {"symbol": "600519.SH", "freq": "2m"})
+    with pytest.raises(tclient.TencentError):
+        provider.raw("minute_bars", {"symbol": "bad", "freq": "5m"})
+
+
+def test_iter_minute_refuses_multi_freq_routing():
+    provider = TencentProvider()
+    with pytest.raises(ProviderRequestError):
+        list(provider.iter_minute(["600519.SH"], None, None, freq="5m"))

@@ -4,9 +4,12 @@ import { X, Sparkles, Save, Loader2, ChevronLeft, ChevronRight, AlertTriangle, S
 import { api, friendlyStreamError } from '@/lib/api'
 import type { AiIterateRound } from '@/lib/api'
 import { storage, type DefaultStrategyBasicFilter } from '@/lib/storage'
+import { PROJECT_REPO_URL } from '@/data/ossLicenses'
 import { cn } from '@/lib/cn'
 import { ALL_BOARDS } from './StrategySettingsDialog'
 import { loadDefaultBasicFilter } from './DefaultStrategyParamsDialog'
+
+const STRATEGY_GUIDE_URL = `${PROJECT_REPO_URL}/blob/main/backend/app/strategy/prompts/strategy-guide.md`
 
 // ===== 工具函数 =====
 
@@ -556,7 +559,7 @@ export function StrategyBuilderDialog({ open, onClose, onSavedId, mode = 'create
               <div className="flex items-center gap-2 text-[11px]">
                 <Sparkles className="h-3.5 w-3.5 text-amber-400 shrink-0" />
                 <span className="text-amber-400/80">步骤 1 描述策略规则 → 步骤 2 预览代码 → 保存</span>
-                <a href="https://github.com/shy3130/tickflow-stock-panel/blob/main/backend/app/strategy/prompts/strategy-guide.md"
+                <a href={STRATEGY_GUIDE_URL}
                    target="_blank" rel="noopener noreferrer"
                    className="inline-flex items-center gap-1 text-accent/70 hover:text-accent transition-colors">
                   <FileText className="h-3 w-3" />策略开发指南
@@ -566,7 +569,7 @@ export function StrategyBuilderDialog({ open, onClose, onSavedId, mode = 'create
               <div className="flex items-center gap-2 text-[11px]">
                 <Terminal className="h-3.5 w-3.5 text-accent shrink-0" />
                 <span className="text-muted">适合有 Python 基础的开发者，手动编写策略文件进行深度定制和二次开发</span>
-                <a href="https://github.com/shy3130/tickflow-stock-panel/blob/main/backend/app/strategy/prompts/strategy-guide.md"
+                <a href={STRATEGY_GUIDE_URL}
                    target="_blank" rel="noopener noreferrer"
                    className="inline-flex items-center gap-1 text-accent/70 hover:text-accent transition-colors">
                   <FileText className="h-3 w-3" />策略开发指南

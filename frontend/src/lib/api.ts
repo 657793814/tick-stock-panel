@@ -295,6 +295,8 @@ export interface MinuteKlineRow {
   close: number
   volume: number
   amount: number | null
+  /** 多周期分钟K返回时标明周期；1m 历史响应可能不含该字段 */
+  freq?: string
 }
 
 export interface MinuteKlineSession {
@@ -348,6 +350,75 @@ export interface KlineRow {
   rsi_14?: number | null
   vol_ratio_5d?: number | null
   [key: string]: any
+}
+
+/** 趋势研判分项: score 是 -1~1 的归一值, contribution 是它对总分的贡献点数 */
+export interface TrendComponent {
+  key: string
+  label: string
+  score: number
+  weight: number
+  contribution: number
+  raw?: Record<string, number | null>
+}
+
+/** 历史同状态分桶: available=false 表示样本不足, 此时不给概率 */
+export interface TrendHorizonStat {
+  available: boolean
+  samples: number
+  up_prob?: number
+  median?: number
+  p25?: number
+  p75?: number
+  mean?: number
+  best?: number
+  worst?: number
+  reason?: string
+}
+
+export interface TrendAnalysis {
+  symbol: string
+  name?: string | null
+  as_of: string | null
+  close: number | null
+  change_pct?: number | null
+  score: number | null
+  state: string | null
+  state_label: string | null
+  state_tone?: number | null
+  state_since?: string | null
+  bars: number
+  components: TrendComponent[]
+  horizons: Record<string, TrendHorizonStat>
+  history: { date: string; score: number; state: string }[]
+  confidence: { level: string; label: string; agreement?: number; samples?: number }
+  warnings: string[]
+  disclaimer: string
+  level_summary?: string | null
+  levels?: Record<string, unknown>
+  asset_type?: string
+}
+
+export interface RecommendItem {
+  symbol: string
+  name: string
+  score: number
+  close: number | null
+  change_pct: number | null
+  reasons: string[]
+  risks: string[]
+  group?: string
+  metrics: Record<string, number | null | undefined>
+  components: { key: string; score: number; weight: number; contribution: number }[]
+}
+
+export interface RecommendBoard {
+  as_of: string
+  universe: number
+  scored: number
+  groups: Record<string, { label: string; hint: string; count: number; items: RecommendItem[] }>
+  warnings: string[]
+  disclaimer: string
 }
 
 export interface QuoteFreshness {
@@ -937,6 +1008,69 @@ export interface EastmoneyData {
   table: string
   columns: string[]
   rows: Record<string, unknown>[]
+}
+
+export interface AStockResearchStatus {
+  source: string
+  available: boolean
+  kinds: string[]
+  event_kinds: string[]
+  pool_kinds: string[]
+}
+
+export interface AStockResearchResult {
+  kind: string
+  source: string
+  source_url: string
+  fetched_at: string
+  rows: Record<string, unknown>[]
+}
+
+export interface ReferenceTableStatus {
+  label: string
+  hint: string
+  rows: number
+  symbols: number
+  start: string | null
+  end: string | null
+}
+
+export interface ReferenceStatus {
+  source: string
+  display_name?: string
+  available: boolean
+  tables: Record<string, ReferenceTableStatus>
+  syncing: boolean
+  sync: { running: boolean; table: string | null; error: string | null }
+}
+
+export interface ReferenceData {
+  table: string
+  columns: string[]
+  rows: Record<string, unknown>[]
+}
+
+export interface ReferenceSyncResult {
+  status: string
+  table?: string
+  symbols?: number
+  message?: string
+}
+
+export interface SwIndustryAsOf {
+  symbol: string
+  as_of: string
+  industry_code: number | null
+  l1_code: number | null
+  l2_code: number | null
+  since: string | null
+}
+
+export interface StockLifecycle {
+  symbol: string
+  ipo_date: string | null
+  out_date: string | null
+  listed: boolean
 }
 
 export interface NewsArticle {
@@ -3837,10 +3971,10 @@ export const api = {
       method: 'POST',
       body: JSON.stringify({ symbols, days }),
     }),
-  klineMinuteBatch: (symbols: string[], date?: string, preferLocal?: boolean, since?: string) =>
+  klineMinuteBatch: (symbols: string[], date?: string, preferLocal?: boolean, since?: string, freq = '1m') =>
     request<{ data: Record<string, MinuteKlineRow[]>; full_minute_local?: boolean; incremental?: boolean }>('/api/kline/minute-batch', {
       method: 'POST',
-      body: JSON.stringify({ symbols, date, ...(preferLocal ? { prefer_local: true } : {}), ...(since ? { since } : {}) }),
+      body: JSON.stringify({ symbols, date, freq, ...(preferLocal ? { prefer_local: true } : {}), ...(since ? { since } : {}) }),
     }),
   instrumentSearch: (q: string, limit = 20, assetTypes?: string, market?: string) =>
     request<{ results: { symbol: string; name: string; code: string; asset_type?: string; market?: string }[] }>(
@@ -3853,7 +3987,7 @@ export const api = {
       method: 'POST',
       body: JSON.stringify(symbols),
     }),
-  klineMinute: (symbol: string, date?: string, live?: boolean) =>
+  klineMinute: (symbol: string, date?: string, live?: boolean, freq = '1m') =>
     request<{
       symbol: string
       name?: string
@@ -3869,9 +4003,9 @@ export const api = {
       price_limit?: PriceLimitInfo | null
       prev_close?: number | null
     }>(
-      `/api/kline/minute?symbol=${encodeURIComponent(symbol)}${date ? `&date=${date}` : ''}${live ? '&live=1' : ''}`,
+      `/api/kline/minute?symbol=${encodeURIComponent(symbol)}${date ? `&date=${date}` : ''}${live ? '&live=1' : ''}&freq=${freq}`,
     ),
-  klineMinuteRange: (symbol: string, days = 10) =>
+  klineMinuteRange: (symbol: string, days = 10, freq = '1m') =>
     request<{
       symbol: string
       name?: string
@@ -3880,7 +4014,7 @@ export const api = {
       sessions: MinuteKlineSession[]
       source: 'local' | 'none'
     }>(
-      `/api/kline/minute-range?symbol=${encodeURIComponent(symbol)}&days=${days}`,
+      `/api/kline/minute-range?symbol=${encodeURIComponent(symbol)}&days=${days}&freq=${freq}`,
     ),
   indexDaily: (symbol: string, days = 120, dateRange?: { start: string; end: string }) =>
     request<{
@@ -3934,15 +4068,15 @@ export const api = {
       `/api/kline/sync?symbol=${encodeURIComponent(symbol)}&days=${days}`,
       { method: 'POST' },
     ),
-  syncMinute: (days?: number, extend?: boolean) =>
+  syncMinute: (days?: number, extend?: boolean, freq = '1m') =>
     request<{ status: string; job_id: string }>('/api/kline/sync_minute', {
       method: 'POST',
-      body: JSON.stringify({ ...(days ? { days } : {}), ...(extend ? { extend: true } : {}) }),
+      body: JSON.stringify({ freq, ...(days ? { days } : {}), ...(extend ? { extend: true } : {}) }),
     }),
-  syncMinuteSingle: (symbol: string, days?: number) =>
+  syncMinuteSingle: (symbol: string, days?: number, freq = '1m') =>
     request<{ status: string; symbol: string; rows: number }>('/api/kline/sync_minute_single', {
       method: 'POST',
-      body: JSON.stringify({ symbol, ...(days != null ? { days } : {}) }),
+      body: JSON.stringify({ symbol, freq, ...(days != null ? { days } : {}) }),
     }),
   repairMinuteGaps: (targets: Pick<MinuteGapRow, 'symbol' | 'date'>[] | string[]) =>
     request<{ status: string; job_id: string }>('/api/kline/repair_minute_gaps', {
@@ -5106,6 +5240,57 @@ export const api = {
     }
   },
 
+  // ===== 趋势研判 / 智能选股 =====
+  // 首次请求要扫历史分区/构建全市场快照, 可能超过默认 30s, 单独放宽到 3 分钟
+  trendAnalysis: (symbol: string, days = 730) =>
+    request<TrendAnalysis>(
+      `/api/trend/analysis?symbol=${encodeURIComponent(symbol)}&days=${days}`,
+      { timeoutMs: 180_000 },
+    ),
+
+  /** AI 解读趋势结论 — 流式(NDJSON), 与个股分析同协议 */
+  async *trendInterpretStream(symbol: string, days = 730): AsyncGenerator<{
+    type: 'meta' | 'delta' | 'error' | 'done' | 'ping'
+    score?: number | null
+    state?: string | null
+    content?: string
+    message?: string
+  }> {
+    const res = await fetch(
+      `/api/trend/interpret?symbol=${encodeURIComponent(symbol)}&days=${days}`,
+    )
+    if (!res.ok) {
+      let detail = ''
+      try { const j = JSON.parse(await res.text()); detail = j.detail ?? j.message ?? '' } catch { /* ignore */ }
+      const msg = detail || `${res.status} ${res.statusText}`
+      toast(msg, 'error')
+      throw new Error(msg)
+    }
+    if (!res.body) throw new Error('响应无 body')
+
+    const reader = res.body.getReader()
+    const decoder = new TextDecoder()
+    let buf = ''
+    for (;;) {
+      const { done, value } = await reader.read()
+      if (done) break
+      buf += decoder.decode(value, { stream: true })
+      const lines = buf.split('\n')
+      buf = lines.pop() ?? ''
+      for (const line of lines) {
+        const s = line.trim()
+        if (!s) continue
+        try { yield JSON.parse(s) } catch { /* ignore */ }
+      }
+    }
+    if (buf.trim()) {
+      try { yield JSON.parse(buf.trim()) } catch { /* ignore */ }
+    }
+  },
+
+  recommendList: (perGroup = 15) =>
+    request<RecommendBoard>(`/api/recommend/list?per_group=${perGroup}`, { timeoutMs: 180_000 }),
+
   // ===== 新闻资讯 (fuyao 专有) =====
   newsStatus: () => request<NewsStatus>('/api/news/status'),
   newsArticleDetail: (clientType: string, encodedSeq: string) =>
@@ -5154,6 +5339,33 @@ export const api = {
       `/api/eastmoney/sync/${encodeURIComponent(table)}${newsQuery({ days })}`,
       { method: 'POST' },
     ),
+
+  // ===== 研究数据只读查询 (研报 / 涨停池 / 事件 / 宏观日历) =====
+  astockResearchStatus: () => request<AStockResearchStatus>('/api/astock-research/status'),
+  astockResearchQuery: (params: Record<string, string | number | undefined>) =>
+    request<AStockResearchResult>(`/api/astock-research/query${newsQuery(params)}`),
+
+  // ===== 参考数据 (申万行业变迁 / 估值历史 / ST / 上市退市) =====
+  referenceStatus: () => request<ReferenceStatus>('/api/reference/status'),
+  referenceData: (table: string, params: { symbol?: string; limit?: number } = {}) =>
+    request<ReferenceData>(
+      `/api/reference/data/${encodeURIComponent(table)}${newsQuery(params)}`,
+    ),
+  referenceSync: (table: string, body: Record<string, unknown> = {}) =>
+    request<ReferenceSyncResult>(`/api/reference/sync/${encodeURIComponent(table)}`, {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
+  referenceSw: (symbol: string, date?: string) =>
+    request<SwIndustryAsOf>(
+      `/api/reference/sw?symbol=${encodeURIComponent(symbol)}${date ? `&date=${date}` : ''}`,
+    ),
+  referenceSt: (date?: string) =>
+    request<{ columns: string[]; rows: Record<string, unknown>[]; date: string | null }>(
+      `/api/reference/st${date ? `?date=${encodeURIComponent(date)}` : ''}`,
+    ),
+  referenceLifecycle: (symbol: string) =>
+    request<StockLifecycle>(`/api/reference/lifecycle?symbol=${encodeURIComponent(symbol)}`),
 
   // ===== 大盘复盘 =====
   reviewReportsList: () =>
@@ -5719,6 +5931,10 @@ export const api = {
   /** 获取策略源文件内容 */
   strategyGetSource: (id: string) =>
     request<{ code: string; source: string }>(`/api/strategies/${id}/source`),
+
+  /** 把已保存策略翻译成大白话（只读，不改动策略） */
+  strategyExplain: (id: string) =>
+    request<{ explanation: string }>(`/api/strategies/${encodeURIComponent(id)}/explain`, { method: 'POST' }),
 
   strategyBuild: (step: number, payload: Record<string, any>) =>
     request<StrategyBuildResult>(

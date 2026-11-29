@@ -141,6 +141,9 @@ class DataStore:
             "kline_etf_enriched",
             "kline_etf_minute",
             "kline_minute",
+            # 多周期分钟K独立目录：1m 旧分区保持原样，避免污染现有 glob/视图。
+            "kline_etf_minute_multi",
+            "kline_minute_multi",
             "adj_factor",
             "adj_factor_etf",
             "financials",
@@ -194,6 +197,10 @@ class DataStore:
                 SELECT * FROM read_parquet('{d}/kline_etf_minute/**/*.parquet', union_by_name=true)""",
             f"""CREATE OR REPLACE VIEW kline_minute AS
                 SELECT * FROM read_parquet('{d}/kline_minute/**/*.parquet', union_by_name=true)""",
+            f"""CREATE OR REPLACE VIEW kline_minute_multi AS
+                SELECT * FROM read_parquet('{d}/kline_minute_multi/**/*.parquet', union_by_name=true)""",
+            f"""CREATE OR REPLACE VIEW kline_etf_minute_multi AS
+                SELECT * FROM read_parquet('{d}/kline_etf_minute_multi/**/*.parquet', union_by_name=true)""",
             f"""CREATE OR REPLACE VIEW adj_factor AS
                 SELECT * FROM read_parquet('{d}/adj_factor/**/*.parquet', union_by_name=true)""",
             f"""CREATE OR REPLACE VIEW adj_factor_etf AS
@@ -407,6 +414,8 @@ class KlineRepository:
         self._etf_enriched_glob = str(store.data_dir / "kline_etf_enriched" / "**" / "*.parquet")
         self._minute_glob = str(store.data_dir / "kline_minute" / "**" / "*.parquet")
         self._etf_minute_glob = str(store.data_dir / "kline_etf_minute" / "**" / "*.parquet")
+        self._minute_multi_glob = str(store.data_dir / "kline_minute_multi" / "**" / "*.parquet")
+        self._etf_minute_multi_glob = str(store.data_dir / "kline_etf_minute_multi" / "**" / "*.parquet")
         self._inst_glob = str(store.data_dir / "instruments" / "**" / "*.parquet")
         self._index_inst_glob = str(store.data_dir / "instruments_index" / "**" / "*.parquet")
         self._etf_inst_glob = str(store.data_dir / "instruments_etf" / "**" / "*.parquet")
@@ -1161,8 +1170,7 @@ class KlineRepository:
                                      "volume", "amount", "quote_ts", "raw_close", "raw_high", "raw_low"]
                          if c in df_latest.columns]
             df_hist = guarded_collect(
-                scan_enriched_parquet(self._etf_enriched_glob,
-                                cast_options=pl.ScanCastOptions(integer_cast="upcast"))
+                scan_enriched_parquet(self._etf_enriched_glob)
                 .filter(pl.col("date") >= start_full)
                 .select(read_cols)
                 .sort(["symbol", "date"]),
@@ -1870,8 +1878,14 @@ class KlineRepository:
             return self.get_etf_daily(symbol, start, end, columns)
         return pl.DataFrame()
 
-    def _minute_glob_for(self, asset_type: str) -> str:
-        """按资产类型选择分钟K parquet glob。ETF 分钟数据独立存储于 kline_etf_minute。"""
+    def _minute_glob_for(self, asset_type: str, freq: str = "1m") -> str:
+        """按资产类型+周期选择分钟K glob。
+
+        1m 沿用旧目录（历史数据无 freq 列）；m5/m15/m30/m60 落在 *_multi
+        目录并按 freq= 分区，避免旧 glob/视图读到多周期数据。
+        """
+        if freq != "1m":
+            return self._etf_minute_multi_glob if asset_type == "etf" else self._minute_multi_glob
         return self._etf_minute_glob if asset_type == "etf" else self._minute_glob
 
     def _maybe_adjust_minute(self, df: pl.DataFrame, asset_type: str) -> pl.DataFrame:
@@ -1888,10 +1902,11 @@ class KlineRepository:
             logger.warning("分钟复权投影失败, 按原始数据返回: %s", e)
             return df
 
-    def _minute_partition_path(self, asset_type: str, trade_date: date) -> str | None:
+    def _minute_partition_path(self, asset_type: str, trade_date: date, freq: str = "1m") -> str | None:
         """单日分钟K分区文件路径; 不存在 (含存量未迁移的旧 symbol= 分区) 返回 None。"""
-        base = self._minute_glob_for(asset_type).rsplit("/", 2)[0]
-        p = f"{base}/date={trade_date.isoformat()}/part.parquet"
+        base = self._minute_glob_for(asset_type, freq).rsplit("/", 2)[0]
+        prefix = "" if freq == "1m" else f"freq={freq}/"
+        p = f"{base}/{prefix}date={trade_date.isoformat()}/part.parquet"
         return p if Path(p).exists() else None
 
     def get_minute(
@@ -1899,21 +1914,22 @@ class KlineRepository:
         symbol: str,
         trade_date: date,
         asset_type: str = "stock",
+        freq: str = "1m",
     ) -> pl.DataFrame:
         """分钟K查询 — 优先直读当日分区文件 (免全树 footer IO), 分区缺失回退全树扫描。
 
         该查询在自选分时热路径上被每 tick、每客户端调用, 全树 glob 扫描成本随
         本地分钟历史线性增长; 单日数据按约定完整落在 date= 分区内, 谓词不变。
+        freq 默认 1m 保持历史调用方行为；非 1m 读独立目录，不跨周期混用。
         """
         try:
-            part = self._minute_partition_path(asset_type, trade_date)
-            source = part if part is not None else self._minute_glob_for(asset_type)
-            df = guarded_collect(
-                pl.scan_parquet(source).filter(
-                    (pl.col("symbol") == symbol)
-                    & (pl.col("datetime").dt.date() == trade_date)
-                ).sort("datetime")
-            )
+            part = self._minute_partition_path(asset_type, trade_date, freq)
+            source = part if part is not None else self._minute_glob_for(asset_type, freq)
+            scan = pl.scan_parquet(source)
+            predicate = (pl.col("symbol") == symbol) & (pl.col("datetime").dt.date() == trade_date)
+            if freq != "1m":
+                predicate = predicate & (pl.col("freq") == freq)
+            df = guarded_collect(scan.filter(predicate).sort("datetime"))
             return self._maybe_adjust_minute(df, asset_type)
         except Exception as e:  # noqa: BLE001
             logger.warning("分钟K查询失败: %s", e)
@@ -1924,6 +1940,7 @@ class KlineRepository:
         symbols: list[str],
         trade_date: date,
         asset_type: str = "stock",
+        freq: str = "1m",
     ) -> pl.DataFrame:
         """批量分钟K查询 — 多 symbol 一次 scan, 优先直读当日分区文件。
 
@@ -1933,14 +1950,13 @@ class KlineRepository:
         if not symbols:
             return pl.DataFrame()
         try:
-            part = self._minute_partition_path(asset_type, trade_date)
-            source = part if part is not None else self._minute_glob_for(asset_type)
-            df = guarded_collect(
-                pl.scan_parquet(source).filter(
-                    pl.col("symbol").is_in(symbols)
-                    & (pl.col("datetime").dt.date() == trade_date)
-                ).sort(["symbol", "datetime"])
-            )
+            part = self._minute_partition_path(asset_type, trade_date, freq)
+            source = part if part is not None else self._minute_glob_for(asset_type, freq)
+            scan = pl.scan_parquet(source)
+            predicate = pl.col("symbol").is_in(symbols) & (pl.col("datetime").dt.date() == trade_date)
+            if freq != "1m":
+                predicate = predicate & (pl.col("freq") == freq)
+            df = guarded_collect(scan.filter(predicate).sort(["symbol", "datetime"]))
             return self._maybe_adjust_minute(df, asset_type)
         except Exception as e:  # noqa: BLE001
             logger.warning("批量分钟K查询失败: %s", e)
@@ -1952,6 +1968,7 @@ class KlineRepository:
         start: date,
         end: date,
         asset_type: str = "stock",
+        freq: str = "1m",
     ) -> pl.DataFrame:
         """多 symbol × 日期范围的分钟K查询 (分钟K精确回测用)。
 
@@ -1961,17 +1978,20 @@ class KlineRepository:
         if not symbols:
             return pl.DataFrame()
         try:
-            lf = pl.scan_parquet(self._minute_glob_for(asset_type))
+            lf = pl.scan_parquet(self._minute_glob_for(asset_type, freq))
             available = set(lf.collect_schema().names())
             select_cols = [c for c in ["symbol", "datetime", "open", "high", "low", "close", "volume", "amount"] if c in available]
+            if freq != "1m" and "freq" in available:
+                select_cols.append("freq")
+            predicate = (
+                pl.col("symbol").is_in(symbols)
+                & (pl.col("datetime").dt.date() >= start)
+                & (pl.col("datetime").dt.date() <= end)
+            )
+            if freq != "1m":
+                predicate = predicate & (pl.col("freq") == freq)
             df = guarded_collect(
-                lf.select(select_cols)
-                .filter(
-                    pl.col("symbol").is_in(symbols)
-                    & (pl.col("datetime").dt.date() >= start)
-                    & (pl.col("datetime").dt.date() <= end)
-                )
-                .sort(["symbol", "datetime"]),
+                lf.select(select_cols).filter(predicate).sort(["symbol", "datetime"]),
                 streaming=True,
             )
             return self._maybe_adjust_minute(df, asset_type)
@@ -1984,6 +2004,7 @@ class KlineRepository:
         symbols: list[str],
         dates: list[date],
         asset_type: str = "stock",
+        freq: str = "1m",
     ) -> pl.DataFrame:
         """按日期列表精确读取分钟K分区文件 (分钟K精确回测用)。
 
@@ -1997,11 +2018,12 @@ class KlineRepository:
         """
         if not symbols or not dates:
             return pl.DataFrame()
-        base = self._etf_minute_glob.rsplit("/", 2)[0] if asset_type == "etf" else self._minute_glob.rsplit("/", 2)[0]
+        base = self._minute_glob_for(asset_type, freq).rsplit("/", 2)[0]
+        prefix = "" if freq == "1m" else f"freq={freq}/"
         # 收集存在的分区文件路径, 避免对不存在的文件 scan 报错
         parts: list[str] = []
         for d in dates:
-            p = f"{base}/date={d.isoformat()}/part.parquet"
+            p = f"{base}/{prefix}date={d.isoformat()}/part.parquet"
             if Path(p).exists():
                 parts.append(p)
         if not parts:
@@ -2010,6 +2032,8 @@ class KlineRepository:
             lf = pl.scan_parquet(parts)
             available = set(lf.collect_schema().names())
             select_cols = [c for c in ["symbol", "datetime", "open", "high", "low", "close", "volume", "amount"] if c in available]
+            if freq != "1m" and "freq" in available:
+                select_cols.append("freq")
             df = guarded_collect(
                 lf.select(select_cols)
                 .filter(pl.col("symbol").is_in(symbols))
@@ -2099,8 +2123,7 @@ class KlineRepository:
 
     def _scan_daily_symbol(self, symbol: str, start: date, end: date, columns: list[str] | None) -> pl.DataFrame:
         try:
-            lf = scan_enriched_parquet(self._enriched_glob,
-                                 cast_options=pl.ScanCastOptions(integer_cast="upcast")).filter(
+            lf = scan_enriched_parquet(self._enriched_glob).filter(
                 (pl.col("symbol") == symbol)
                 & (pl.col("date") >= start)
                 & (pl.col("date") <= end)
@@ -2116,8 +2139,7 @@ class KlineRepository:
 
     def _scan_daily_batch(self, symbols: list[str], start: date, end: date, columns: list[str] | None) -> pl.DataFrame:
         try:
-            lf = scan_enriched_parquet(self._enriched_glob,
-                                 cast_options=pl.ScanCastOptions(integer_cast="upcast")).filter(
+            lf = scan_enriched_parquet(self._enriched_glob).filter(
                 (pl.col("symbol").is_in(symbols))
                 & (pl.col("date") >= start)
                 & (pl.col("date") <= end)
@@ -2133,8 +2155,7 @@ class KlineRepository:
 
     def _scan_index_daily_symbol(self, symbol: str, start: date, end: date, columns: list[str] | None) -> pl.DataFrame:
         try:
-            lf = scan_enriched_parquet(self._index_enriched_glob,
-                                 cast_options=pl.ScanCastOptions(integer_cast="upcast")).filter(
+            lf = scan_enriched_parquet(self._index_enriched_glob).filter(
                 (pl.col("symbol") == symbol)
                 & (pl.col("date") >= start)
                 & (pl.col("date") <= end)
@@ -2150,8 +2171,7 @@ class KlineRepository:
 
     def _scan_etf_daily_symbol(self, symbol: str, start: date, end: date, columns: list[str] | None) -> pl.DataFrame:
         try:
-            lf = scan_enriched_parquet(self._etf_enriched_glob,
-                                 cast_options=pl.ScanCastOptions(integer_cast="upcast")).filter(
+            lf = scan_enriched_parquet(self._etf_enriched_glob).filter(
                 (pl.col("symbol") == symbol)
                 & (pl.col("date") >= start)
                 & (pl.col("date") <= end)
@@ -2683,6 +2703,8 @@ class KlineRepository:
             "kline_etf_enriched": f"{d}/kline_etf_enriched/**/*.parquet",
             "kline_etf_minute": f"{d}/kline_etf_minute/**/*.parquet",
             "kline_minute": f"{d}/kline_minute/**/*.parquet",
+            "kline_minute_multi": f"{d}/kline_minute_multi/**/*.parquet",
+            "kline_etf_minute_multi": f"{d}/kline_etf_minute_multi/**/*.parquet",
             "adj_factor": f"{d}/adj_factor/**/*.parquet",
             "adj_factor_etf": f"{d}/adj_factor_etf/**/*.parquet",
             "instruments": f"{d}/instruments/**/*.parquet",

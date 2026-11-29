@@ -386,3 +386,17 @@ def filter_history(df: pl.DataFrame, params: dict) -> pl.DataFrame:
 ## 8. 完整示例
 
 见 [strategy-example.md](./strategy-example.md) — 从零创建强势反包策略的三步完整演示。
+
+## 9. 通用约束（AI 生成默认遵守）
+
+以下约束适用于**AI 生成策略**（`ai_generator.py` 的系统提示已包含同内容），人类开发者编写策略时也应默认遵守。与用户明确业务规则冲突时，安全与数据口径优先。
+
+- **未来函数**：`filter_history` / `filter_minute_history` 中每一行只能使用该行及之前的数据；禁止 `shift(-N)`、负向 rolling、对全表 `max/last/cum_*` 后再回填历史行。
+- **确定性**：不得使用 `datetime.now`、`date.today`、`random`、网络、环境变量；同一输入必须得到同一结果。
+- **A 股制度**：默认 T+1、涨跌停不可成交、停牌/ST/新股不可买；做多策略不假设可做空；不硬编码具体股票代码或历史日期。
+- **鲁棒性**：处理空表、空值、缺失列、除零；参数用 `params.get` 并显式转 `float/int`；信号列 `fill_null(False)`；策略函数不得主动抛异常。
+- **数据口径**：只使用指南列出的字段和当前信号；不引用财务/扩展/盘中/资金流数据；`date` 参数先 `fromisoformat` 再比较。
+- **过拟合**：可调参数不超过 8 个；每条规则能用一句话解释；不硬编码股票/日期。
+- **性能**：优先向量化；回看窗口和循环规模有上限；禁止逐行 O(n²)。
+
+> 以下两类高置信写法会被 AI 生成链路做 AST 硬校验直接拒绝：负向 `shift(-N)`、`datetime.now()/datetime.utcnow()/date.today()`（仅按 `datetime` 导入识别）。合法正向 `shift(1)` 等不会被误伤。

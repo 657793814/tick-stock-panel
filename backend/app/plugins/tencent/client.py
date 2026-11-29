@@ -40,6 +40,7 @@ _BATCH_LIMIT = 50
 _MAX_MINUTE_BARS = 1000
 _QUOTE_RE = re.compile(r'v_([a-z]{2}\d{4,6})="([^"]*)"')
 _FREQ_MAP = {"1m": "m1", "5m": "m5", "15m": "m15", "30m": "m30", "60m": "m60"}
+SUPPORTED_MINUTE_FREQS = tuple(_FREQ_MAP)
 
 
 class TencentError(RuntimeError):
@@ -163,8 +164,13 @@ class TencentClient:
         return rows
 
     def minute_kline(self, code: str, freq: str = "1m", count: int = _MAX_MINUTE_BARS) -> list[list]:
-        """分钟 K 原始数据行。count 上限由上游决定 (m1 实测约 482 根)。"""
-        period = _FREQ_MAP.get(freq, "m1")
+        """分钟 K 原始数据行。count 上限由上游决定 (m1 实测约 482 根)。
+
+        不支持的 freq 必须报错, 不能静默退回 m1 —— 那会把 5 分钟数据伪装成 1 分钟。
+        """
+        period = _FREQ_MAP.get(freq)
+        if period is None:
+            raise TencentError(f"不支持的腾讯分钟周期: {freq}")
         params = {"param": f"{code},{period},,,{count}"}
         payload = self._get(MINUTE_KLINE_URL, params=params).json()
         if payload.get("code") != 0:

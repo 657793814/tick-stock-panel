@@ -137,10 +137,14 @@ export const QK = {
                          ['instrument-names', [...new Set(symbols)].sort().join(',')] as const,
   klineLatest:          (symbol: string) => ['kline-latest', symbol] as const,
   stockLevels:          (symbol: string, days?: number) => ['stock-levels', symbol, days ?? 120] as const,
-  klineMinute:          (symbol: string, date: string) =>
-                             ['kline-minute', symbol, date] as const,
-  klineMinuteRange:     (symbol: string, days: number) =>
-                             ['kline-minute-range', symbol, days] as const,
+  // 趋势研判: 同一标的同窗口共享缓存; 榜单按快照日天然失效
+  trendAnalysis:        (symbol: string, days?: number) => ['trend-analysis', symbol, days ?? 730] as const,
+  trendKline:           (symbol: string) => ['trend-kline', symbol] as const,
+  recommendBoard:       (perGroup?: number) => ['recommend-board', perGroup ?? 15] as const,
+  klineMinute:          (symbol: string, date: string, freq = '1m') =>
+                             ['kline-minute', symbol, date, freq] as const,
+  klineMinuteRange:     (symbol: string, days: number, freq = '1m') =>
+                             ['kline-minute-range', symbol, days, freq] as const,
   indexDaily:           (symbol: string, start: string, end: string) =>
                              ['index-daily', symbol, start, end] as const,
   indexMinute:          (symbol: string, date: string) =>
@@ -195,6 +199,19 @@ export const QK = {
   eastmoneyStatus:      ['eastmoney-status'] as const,
   eastmoneyData:        (table: string, params: Record<string, string | number | undefined>) =>
                           ['eastmoney-data', table, params] as const,
+
+  // 研究数据只读查询
+  astockResearchStatus: ['astock-research-status'] as const,
+  astockResearchQuery:  (params: Record<string, string | number | undefined>) =>
+                          ['astock-research-query', params] as const,
+
+  // 参考数据 (申万/估值/ST/上市退市)
+  referenceStatus:      ['reference-status'] as const,
+  referenceData:        (table: string, params: Record<string, string | number | undefined>) =>
+                          ['reference-data', table, params] as const,
+  referenceSw:          (symbol: string, date: string) => ['reference-sw', symbol, date] as const,
+  referenceSt:          (date: string) => ['reference-st', date] as const,
+  referenceLifecycle:   (symbol: string) => ['reference-lifecycle', symbol] as const,
 
   // AI 大盘复盘
   reviewReports:        ['review-reports'] as const,

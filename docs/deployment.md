@@ -31,9 +31,13 @@ docker compose up --build -d
 
 ---
 
-## 方式 B:GHCR 现成镜像(可选,不保证包含二开)
+## 方式 B:GHCR 现成镜像(仅发版构建,可选试跑)
 
 本 fork 的镜像由 Actions 按 `github.repository` 发布到 `ghcr.io/657793814/tick-stock-panel`,上游 `ghcr.io/shy3130/tick-stock-panel:latest` 不含二开改动。**镜像只用于快速试跑；部署本 fork 请以方式 A 本地构建为准。**
+
+> ⚠️ **镜像只在打 `v*` tag 发版时构建推送**(或到 Actions 页手动触发 `Docker 镜像` workflow),日常提交不再刷新:双架构(amd64/arm64)构建成本高,而本 fork 的部署入口是本地 compose。因此 `:latest` 对应的是最近一次发版 tag,通常落后于 `main`。可用标签:`:<版本>`(如 `:0.3.17`)、`:<主>.<次>`(如 `:0.3`)、`:v<版本>`(旧写法, 兼容)、`latest`;手动触发时另出 `sha-<提交>`。
+>
+> 注意:用「桌面客户端发布」workflow 发版时, tag 由 `GITHUB_TOKEN` 创建, **不会**触发镜像构建。需要镜像就在发版后到 Actions 手动 Run 一次 `Docker 镜像`(默认单架构, 要 Apple Silicon 版就填 `linux/amd64,linux/arm64`)。
 
 ```bash
 docker run -d --name tsp -p 3018:3018 -e DATA_DIR=/app/data -v "${PWD}/data:/app/data" ghcr.io/657793814/tick-stock-panel:latest
@@ -44,7 +48,7 @@ docker run -d --name tsp -p 3018:3018 -e DATA_DIR=/app/data -v "${PWD}/data:/app
 - 自定义绝对数据路径会原样保留,需要把宿主机目录挂载到相同目标。Compose 用户需要同时调整 `environment` 和 `volumes`,仅修改 `.env` 不会覆盖 Compose 中明确指定的路径。
 - 自定义数据源等服务跑在宿主机、容器内需通过 `host.docker.internal` 访问时,Linux 的 `docker run` 要在命令里加 `--add-host=host.docker.internal:host-gateway`(Docker Desktop 的 macOS/Windows 默认已可解析;方式 A 的 compose 已在 `extra_hosts` 配好),否则报 `Name or service not known`。
 - 镜像默认不含 `legacy-cpu` / `backtest` extras —— 老 CPU(无 AVX2)或需要 vectorbt 回测时,请用方式 A 通过 `BACKEND_EXTRAS` 自构建。
-- 跑自己再改过的代码:fork 本仓库后到 Actions 页启用 workflow(fork 默认禁用),构建出的 `ghcr.io/<你的用户名>/tick-stock-panel` 用法相同。
+- 跑自己再改过的代码:fork 本仓库后到 Actions 页启用 workflow(fork 默认禁用)。日常改完想立刻出镜像,不必等发版:`Docker 镜像` → Run workflow 手动触发(默认只出 `linux/amd64`, 需要 Apple Silicon 版就填 `linux/amd64,linux/arm64`),构建出的 `ghcr.io/<你的用户名>/tick-stock-panel:sha-<提交>` 用法相同。
 
 更新到新版本:
 
@@ -124,7 +128,7 @@ vectorbt → numba 体积较大,作为可选 extras(`uv sync --extra backtest`)�
 git pull
 ```
 
-> 用方式 B 镜像直跑(无本地仓库)的用户:`docker pull ghcr.io/657793814/tick-stock-panel:latest` 后删除旧容器重跑;compose 换 `image:` 的用户执行 `docker compose pull && docker compose up -d`。
+> 用方式 B 镜像直跑(无本地仓库)的用户:`docker pull ghcr.io/657793814/tick-stock-panel:latest` 后删除旧容器重跑;compose 换 `image:` 的用户执行 `docker compose pull && docker compose up -d`。镜像只在发版 tag 时更新, 想跟到某个提交就手动触发一次 workflow(见方式 B 说明)。
 
 > ⚠️ **方式 B 重建容器时必须保留 `-e DATA_DIR=/app/data` 与原有的宿主机数据目录挂载。** 更换启动目录时,相对的 `${PWD}/data` 也会指向另一份数据;建议使用固定宿主机绝对路径。自定义容器数据目录时,环境变量和挂载目标须一致。
 

@@ -1,22 +1,42 @@
-name: Build and Push Docker Image
+name: Docker 镜像（按需发布）
 
-# 触发:
-#   - push 到 main: 覆盖刷新 :latest + :sha(每次提交可追溯)
-#   - 打 v* tag:    额外产出带版本号的镜像(如 :v0.1.43), 便于固定回溯
-#   - 手动:         网页 Actions → Run workflow
+# 为什么不再随每次 push 构建:
+#   原来的触发含 push 到 main, 每次都做 amd64+arm64 双架构构建。arm64 走 QEMU
+#   模拟, 在模拟环境里装 polars/pyarrow 这类大 wheel 动辄二三十分钟, 而本仓库
+#   文档的部署入口一直是「本地 docker compose up --build」, 镜像只作可选试跑 ——
+#   等于每次提交都在为一个几乎没人用的产物付费。
+#
+# 现在的口径:
+#   - 打 v* tag:  发版时构建推送, 默认双架构(Apple Silicon 也能直接拉), 出
+#                 :<版本> / :<主>.<次> / :latest 三个标签
+#   - 手动触发:   可指定平台, 默认只出 linux/amd64; 也可关掉推送去验证 Dockerfile
+#                 还能不能编(不写 registry, 纯构建校验)
 on:
   push:
-    branches: [main]
     tags: ['v*']
   workflow_dispatch:
+    inputs:
+      platforms:
+        description: '目标平台 (默认 linux/amd64; 需要 ARM 时填 linux/amd64,linux/arm64)'
+        required: false
+        default: 'linux/amd64'
+      push_image:
+        description: '是否推送镜像 (取消勾选 = 只验证能否构建)'
+        type: boolean
+        default: true
 
 env:
   REGISTRY: ghcr.io
   IMAGE_NAME: ${{ github.repository }}
 
+concurrency:
+  group: docker-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   build-and-push:
     runs-on: ubuntu-latest
+    timeout-minutes: 60
 
     permissions:
       contents: read
@@ -31,13 +51,16 @@ jobs:
       - name: 同步版本号 (从 frontend/package.json 派生)
         run: python3 scripts/sync_versions.py
 
-      - name: Set up QEMU
+      # QEMU 只在真的需要 arm64 时才装: 单架构构建装了也是白付模拟开销
+      - name: Set up QEMU (仅 arm64)
+        if: contains(inputs.platforms || 'arm64', 'arm64')
         uses: docker/setup-qemu-action@v3
 
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v3
 
       - name: Log in to the Container registry
+        if: github.event_name == 'push' || inputs.push_image
         uses: docker/login-action@v3
         with:
           registry: ${{ env.REGISTRY }}
@@ -49,17 +72,22 @@ jobs:
         uses: docker/metadata-action@v5
         with:
           images: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}
+          # 标签口径: 0.3.17 / 0.3 / v0.3.17 三种写法都保留 —— semver 形式便于固定
+          # 版本, 带 v 的原样标签兼容此前一直拉 :vX.Y.Z 的用户
           tags: |
-            type=raw,value=latest
-            type=sha,prefix=
+            type=semver,pattern={{version}}
+            type=semver,pattern={{major}}.{{minor}}
             type=ref,event=tag
+            type=raw,value=latest,enable=${{ startsWith(github.ref, 'refs/tags/v') }}
+            type=sha,prefix=sha-,enable=${{ github.event_name == 'workflow_dispatch' }}
 
       - name: Build and push Docker image
         uses: docker/build-push-action@v6
         with:
           context: .
-          push: true
-          platforms: linux/amd64,linux/arm64
+          push: ${{ github.event_name == 'push' || inputs.push_image }}
+          # tag 事件出双架构(发版镜像要覆盖 Apple Silicon); 手动触发按入参, 默认单架构
+          platforms: ${{ inputs.platforms || (github.event_name == 'push' && 'linux/amd64,linux/arm64') || 'linux/amd64' }}
           # GitHub runner 在海外, 关掉国内镜像源(USE_CN_MIRROR=0)
           # 让构建直连官方 npm/PyPI, 反而更快更稳;
           # 本地/国内手动 docker build 仍走 Dockerfile 默认的 CN 镜像。

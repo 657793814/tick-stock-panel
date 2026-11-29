@@ -28,6 +28,8 @@
 | 日 K / 分时 / 实时快照 / 五档 / 财务 | 能力路由数据集（通道①） | 见设置页能力路由矩阵 | 默认 TickFlow；路由到插件（如 fuyao 声明 realtime/daily/adj_factor/financial，腾讯声明 minute）时以路由为准 |
 | 侧栏指数条 / 市场总览指数 | `services/index_const.py` 固定四只核心指数 | 当前实时路由源 | 产品级固定契约，不走路由矩阵；自定义源经 `get_realtime_indices` 补充协议拉取，失败保留上轮缓存，无数据由本地日 K 兜底 |
 | 市场主线（板块/概念识别） | `services/market_mainline.py` | **本地计算**（enriched 涨停梯队 + `ext_gn_ths` 概念成分快照） | 历史回看存在概念归属漂移（MEMBERSHIP_NOTE 随 API 返回） |
+| 研究数据页（研报 / 涨停池 / 事件 / 宏观日历） | `/api/astock-research/query` → `services/astock_research.py` | 东财研报/涨停池/数据中心、华尔街见闻宏观日历（专有服务） | 不进能力路由、不落用户数据目录；请求失败返回 503，空结果返回空表 |
+| 参考数据页（申万 / 估值 / ST / 上市退市） | `/api/reference/*` → `services/reference_sync.py` → `data/financials/{table}` | baostock（估值/生命周期）、申万公开 XLS、东财风险警示板 | 手动同步；落盘后注册为「估值」「风险警示」「行业变迁」「上市状态」因子组，按公告日门控（见 §8） |
 
 ## 3. 两个「龙虎榜」的区别
 
@@ -64,7 +66,7 @@
 `backend/app/plugins/sina/` 已内置，免注册免 token，能力边界以**新浪财经公开 API**
 为准，规划与实测见 `external-project-capability-analysis/sina-data-source-plan.md`。
 
-路由数据集为 **realtime / depth5 / daily / minute / full_minute / financial**：
+路由数据集为 **realtime / depth5 / daily / minute / full_minute / financial / adj_factor**：
 
 - **realtime**：`Market_Center.getHQNodeData` 分页枚举全市场（沪深北，80 只/页），
   原生携带换手率/PE/PB/总市值/流通市值，映射为 realtime 附加列
@@ -74,14 +76,16 @@
   provider 边界 `/100` 转项目契约的手；失败 fail-closed，不跨源回退；
 - **daily / minute**：`CN_MarketData.getKLineData` 单标的 count 模式，原始价、量股→手，
   分钟 `amount` 为上游元值，日线 `amount` 由股数×收盘价推算；上游不接受日期范围，
-  日线按窗口切片、分钟按 1m 深度约 5 交易日保守声明；新浪无除权因子，
-  走日 K 时需另配 `adj_factor_provider`；
+  日线按窗口切片、分钟按 1m 深度约 5 交易日保守声明；provider 给不复权原始价，
+  复权由本源 `adj_factor` 或其他因子源 + enriched 管线完成；
 - **full_minute**：新浪无批量端点，逐标的 1m 当日窗口（修复轮 `get_intraday_batch`
   + 增量轮 `get_intraday_latest`），全市场一轮约 10 分钟量级；个别标的失败记日志跳过，
   偶缺分钟不插值；
 - **financial**：三大报表（`vDOWN_*`）、财务指标（`vFD_FinancialGuideLine`）与历史股本
   （`vCI_StockStructure`）映射为项目 canonical 列。报告期经四类财报公告页
   （`vCB_Bulletin`）建立 `announce_date` 门控，**无公告映射的报告期不产出**（防未来函数）；
+- **adj_factor**：新浪 qfq（累计除数）与 hfq（累计乘数）同日乘积为全期总因子，据此反推
+  项目单事件 `ex_factor`；仅沪深个股，北交所（上游 404）与基金（s/u 等差折算口径）不产出；
 - **估值字段**为上游即时快照，只作展示与 `raw("valuation")` 直取；项目 `pb_latest`
   因子固定 `close / bps`，不得用上游 `pb` 替换；
 - **同花顺协作**：同花顺财务路由无股本接口，其 `get_financials("shares")` 显式委托
@@ -101,7 +105,44 @@
 - 取数形态差异（moneyflow 逐标的 / lhb·margin 按日全市场）见
   `docs/plugin-development.md` 事件数据集契约。
 
-## 7. 改动核对清单
+## 7. 研究数据扩展（通道④专有服务）
+
+`backend/app/custom/astock_research.py` + `services/astock_research.py` +
+`frontend/src/custom/astock-research/` 提供四类只读查询：
+
+- **研报**：东财 reportapi，取标题/机构/评级/三年 EPS 与 PDF 链接；
+- **涨停池**：东财 push2ex 四池（涨停/炸板/跌停/昨涨停），价格原始值 `/1000`，金额单位为元；
+- **事件驱动**：东财 datacenter 五类报表（业绩预告/机构调研/增减持/质押/新股申购），
+  复用 `fetch_datacenter` 的翻页与节流，失败返回 `None` 后由服务层转 503；
+- **宏观日历**：华尔街见闻接口按 7 天切片，按 id 去重，校验返回区间与重要度。
+
+实现口径参考 `a-stock-data`，代码为本仓库独立编写，不复制上游文件。所有查询按参数
+分级缓存（涨停池 30 秒，其余 10 分钟），空结果与请求失败分开，不写用户数据目录，
+不参与行情能力路由；因此不产生跨源静默回退。
+
+## 8. 参考数据（通道④专有服务）
+
+`backend/app/custom/reference_data.py` + `services/reference_sync.py` +
+`frontend/src/custom/reference-data/` 提供四张点时因子表。落盘位置与财务/东财日频表
+一致：`data/financials/{table}/part.parquet`，由 `backtest/fundamentals.py` 统一门控
+（日频表 T 日数据 T+1 生效；报告期式表按公告日次日起前向填充）。
+
+| 表 | 来源 | 字段 | 口径边界 |
+| --- | --- | --- | --- |
+| `valuation_metrics` | baostock `query_history_k_data_plus` | `pe_ttm` / `pb_mrq` / `ps_ttm` / `pcf_ttm` / `trade_status` / `is_st` | `adjustflag=3` 不复权，与项目日 K 原始价同口径；**不支持北交所**（服务端 10004011，登录前跳过）；负 PE 保留，不截断 |
+| `sw_industry_metrics` | 申万研究 `StockClassifyUse_stock.xls` | `industry_code` / `l1_code` / `l2_code`（6 位） | `announce_date` = 计入日期；官方只发代码不发中文名，**不做名称推测**；一级 = 前 2 位 + `0000`，二级 = 前 4 位 + `00` |
+| `st_metrics` | 东财风险警示板（沪深）+ 北交所全表名称筛 | `is_st` / `st_type` / `name` | 单页硬上限 100，按 `total` 翻页；风险警示板含退市整理等非 ST 名称，标为「风险警示」而非漏掉 |
+| `lifecycle_metrics` | baostock `query_stock_basic` | `ipo_date` / `out_date` / `is_listed` | 上市事件 `announce_date = ipo_date - 1`（上市首日即可见 1）；退市事件 `announce_date = out_date`，次日起 `is_listed=0` |
+
+对外端点：`GET /api/reference/status`、`GET /api/reference/data/{table}`、
+`GET /api/reference/sw?symbol&date`、`GET /api/reference/st?date`、
+`GET /api/reference/lifecycle?symbol`、`POST /api/reference/sync/{table}`（后台线程）。
+
+同步为逐标的串行（估值/生命周期），`limit` 可先小批量验证；所有上游失败
+fail-closed：保留旧数据并把失败计数返回，不写空表。申万站点在部分网络环境会因
+本机 CA 或代理出现 SSL 握手失败，此时明确报错并提示升级 certifi / 检查代理。
+
+## 9. 改动核对清单
 
 新增页面或数据消费方时：
 

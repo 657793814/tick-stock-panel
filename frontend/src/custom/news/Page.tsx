@@ -1,5 +1,5 @@
 /**
- * 新闻资讯页 —— 资讯详情/事件库、快讯、公告、热门专题、异动解读、个股分时新闻。
+ * 新闻资讯页 —— 资讯详情、快讯、公告、热门专题、异动解读、个股分时新闻。
  *
  * 归属: 扩展域消费页 (官方), 经 custom/news/extension.tsx 注册路由与导航。
  * 数据全部来自后端 /api/news/*, 由 services.news 做 fuyao 降级与 Redis 7 天缓存;
@@ -136,18 +136,6 @@ function ArticlePanel({ seq, onSeqChange }: { seq: string; onSeqChange: (value: 
     queryFn: () => api.newsArticleDetail(clientType, seq),
     enabled: !!seq.trim(),
   })
-  const [eventQuery, setEventQuery] = useState('')
-  const [searchParam, setSearchParam] = useState('event_name')
-  const [start, setStart] = useState('')
-  const [end, setEnd] = useState('')
-  const events = useQuery({
-    queryKey: QK.newsEvents({ query: eventQuery, search_param: searchParam, standard_start_time: start, standard_end_time: end, size: 20 }),
-    queryFn: () => api.newsEvents({
-      query: eventQuery || undefined, search_param: searchParam,
-      standard_start_time: start || undefined, standard_end_time: end || undefined, size: 20,
-    }),
-  })
-
   return (
     <div className="space-y-5">
       <section className="rounded-lg border border-border p-3">
@@ -175,44 +163,6 @@ function ArticlePanel({ seq, onSeqChange }: { seq: string; onSeqChange: (value: 
                 </article>
               )
             }}
-          </NewsResult>
-        </div>
-      </section>
-
-      <section className="rounded-lg border border-border p-3">
-        <h2 className="mb-2 text-xs font-medium text-foreground">资讯事件库</h2>
-        <p className="mb-2 text-[11px] text-warning">实测该接口为同花顺 AI 客户端专用，外部 API Key 无法访问；下方展示上游降级提示。</p>
-        <div className="flex flex-wrap items-center gap-2">
-          <input value={eventQuery} onChange={e => setEventQuery(e.target.value)} placeholder="标题/正文关键词" className={cn(inputCls, 'min-w-0 flex-1')} />
-          <select value={searchParam} onChange={e => setSearchParam(e.target.value)} className={inputCls} aria-label="检索域">
-            <option value="event_name">标题</option><option value="event_summary">正文摘要</option>
-          </select>
-          <input type="date" value={start} onChange={e => setStart(e.target.value)} className={inputCls} aria-label="开始日期" />
-          <input type="date" value={end} onChange={e => setEnd(e.target.value)} className={inputCls} aria-label="结束日期" />
-        </div>
-        <div className="mt-3">
-          <NewsResult query={events} emptyHint="试试其他关键词或放宽日期范围">
-            {(payload) => (
-              <>
-                <div className="mb-2 text-[11px] text-muted">命中 {payload.data?.total ?? 0} 条（本页最多 20 条）</div>
-                <ul className="space-y-2">
-                  {(payload.data?.items ?? []).map((raw, i) => {
-                    const row = raw as {
-                      event_id?: string; event_name?: string; event_summary?: string; standard_time?: string
-                      event_grading?: { score?: string }; url?: string; related_stock?: { name?: string }[]
-                    }
-                    return (
-                      <ListItem key={row.event_id ?? i} title={row.event_name ?? '未命名事件'}
-                        meta={[row.standard_time, row.event_grading?.score && `评级 ${row.event_grading.score}`,
-                          row.related_stock?.length ? `关联 ${row.related_stock.length} 只` : null].filter(Boolean).join(' · ')}
-                        href={safeHref(row.url)}>
-                        {row.event_summary}
-                      </ListItem>
-                    )
-                  })}
-                </ul>
-              </>
-            )}
           </NewsResult>
         </div>
       </section>

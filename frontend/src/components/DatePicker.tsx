@@ -19,6 +19,8 @@ interface DatePickerProps {
   className?: string
   buttonClassName?: string
   align?: 'left' | 'right'
+  /** 触发器上展示的文本; 缺省按 value 原样展示 (如页面要求 YYYYMMDD 回填) */
+  displayValue?: string
 }
 
 const WEEKDAYS = ['一', '二', '三', '四', '五', '六', '日']
@@ -48,6 +50,7 @@ export function DatePicker({
   className = '',
   buttonClassName = '',
   align = 'right',
+  displayValue,
 }: DatePickerProps) {
   const [open, setOpen] = useState(false)
   const [showYearPicker, setShowYearPicker] = useState(false)
@@ -152,7 +155,7 @@ export function DatePicker({
     cells.push({ day: d, cur: false, dateStr: ds, disabled: !!min && ds < min || !!max && ds > max })
   }
 
-  const displayLabel = value || placeholder
+  const displayLabel = displayValue || value || placeholder
   const today = todayStr()
 
   return (

@@ -11,7 +11,7 @@
 [![Node 20+](https://img.shields.io/badge/Node.js-20+-339933?style=for-the-badge&logo=nodedotjs&logoColor=white)](https://nodejs.org/)
 [![React 18](https://img.shields.io/badge/React-18-61DAFB?style=for-the-badge&logo=react&logoColor=black)](https://react.dev/)
 
-[![Build: Docker CI](https://github.com/657793814/tick-stock-panel/actions/workflows/docker.yml/badge.svg)](https://github.com/657793814/tick-stock-panel/actions/workflows/docker.yml)
+[![Docker: 发版构建](https://github.com/657793814/tick-stock-panel/actions/workflows/docker.yml/badge.svg)](https://github.com/657793814/tick-stock-panel/actions/workflows/docker.yml)
 [![Test: Backend + Frontend](https://github.com/657793814/tick-stock-panel/actions/workflows/ci.yml/badge.svg)](https://github.com/657793814/tick-stock-panel/actions/workflows/ci.yml)
 [![GitHub stars](https://img.shields.io/github/stars/657793814/tick-stock-panel?style=social)](https://github.com/657793814/tick-stock-panel/stargazers)
 
@@ -406,7 +406,7 @@ docker compose up --build -d
 # 打开 http://localhost:3018
 ```
 
-> 不要用 `docker run ... ghcr.io/shy3130/tick-stock-panel:latest` 或 `ghcr.io/657793814/tick-stock-panel:latest` 作为本 fork 的部署入口：前者不含二开，后者不保证包含当前源码的改动。GHCR 镜像只作为可选试跑，入口见 [docs/deployment.md](./docs/deployment.md)。
+> 不要用 `docker run ... ghcr.io/shy3130/tick-stock-panel:latest` 或 `ghcr.io/657793814/tick-stock-panel:latest` 作为本 fork 的部署入口：前者不含二开，后者不保证包含当前源码的改动。GHCR 镜像只作为可选试跑，且**只在打 `v*` tag 发版时构建**，日常提交不会刷新，入口见 [docs/deployment.md](./docs/deployment.md)。
 
 <details>
 <summary><b>🐳 Codex CLI 挂载、版本覆盖与插件开关(点开查看)</b></summary>

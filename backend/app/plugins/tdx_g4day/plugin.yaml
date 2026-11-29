@@ -1,0 +1,18 @@
+# 通达信官网每日盘后增量包（g4day，HTTP zip，免注册免 Key）
+# 与 tdxquant（TCP + API Key，逐标的 count 模式）是两条独立数据路，互不覆盖。
+
+name: tdx_g4day
+display_name: "通达信盘后包 (官网 G4)"
+runtime: python
+entry: app.plugins.tdx_g4day.provider:TdxG4DayProvider
+check: app.plugins.tdx_g4day.provider:availability
+datasets: [daily]
+description: "通达信官网每日盘后增量包：单个 zip 覆盖沪深北全市场当日日K（含成交额），适合收盘后按交易日增量回填；不复权、无实时、无复权因子。"
+install_hint: "无需配置；在 设置 → 数据源 的能力路由中把「日K」切换到「通达信盘后包 (官网 G4)」即可"
+homepage: "https://www.tdx.com.cn/products/data/data/g4day/"
+usage_notes:
+  - "按交易日取包：一次 HTTP 下载约 2~3MB，覆盖沪深北全市场，不逐标的请求"
+  - "仅收盘后可用；非交易日或当日包未发布时跳过，不返回伪造空数据"
+  - "官网保留范围实测 2021-08-16 起；2022-05-06 前没有北交所文件"
+  - "日K为不复权原始价；volume 官网给股，provider 边界归一为手，amount 为元"
+  - "指数/自编板块不进股票/ETF 路由；880/881 等无价块直接跳过"

@@ -1,7 +1,7 @@
 import { useState, useEffect, useCallback, useMemo, memo } from 'react'
 import { motion, AnimatePresence } from 'framer-motion'
 import { useQuery } from '@tanstack/react-query'
-import { X, Settings2, RotateCcw, Save, Filter, Star, TrendingUp, Sparkles, Layers, Plus, Trash2, SlidersHorizontal } from 'lucide-react'
+import { X, Settings2, RotateCcw, Save, Filter, Star, TrendingUp, Sparkles, Layers, Plus, Trash2, SlidersHorizontal, MessageSquare } from 'lucide-react'
 import { api, type StrategyDetail, type StrategyParamDef, type CompositeChildInfo, type ScoringDirection, type CustomSignalCondition } from '@/lib/api'
 import { QK } from '@/lib/queryKeys'
 import { selectableStrategies, strategyOptionLabel } from '@/lib/strategyLibrary'
@@ -332,6 +332,10 @@ export function StrategySettingsDialog({ strategyId, onClose, onSaved, onAiModif
   const [deleting, setDeleting] = useState(false)
   const [showDeleteConfirm, setShowDeleteConfirm] = useState(false)
   const [deleteError, setDeleteError] = useState('')
+  // 大白话解读：一次性结果，不进 TanStack Query；切换策略时清空，避免串台
+  const [explaining, setExplaining] = useState(false)
+  const [explanation, setExplanation] = useState('')
+  const [explainError, setExplainError] = useState('')
   // 当前分区页 + 未保存改动基线
   const [page, setPage] = useState<SettingsPage>('screen')
   const [baseline, setBaseline] = useState<Snapshot | null>(null)
@@ -408,6 +412,8 @@ export function StrategySettingsDialog({ strategyId, onClose, onSaved, onAiModif
   useEffect(() => {
     if (!strategyId) return
     setEditingChildId(null)
+    setExplanation('')
+    setExplainError('')
     setLoading(true)
     api.strategyGet(strategyId)
       .then(d => {
@@ -523,6 +529,22 @@ export function StrategySettingsDialog({ strategyId, onClose, onSaved, onAiModif
       // request() 已弹 toast, 这里再在确认弹窗内显式提示, 并保持弹窗打开让用户知晓删除失败。
       setDeleteError(String(e?.message ?? '删除失败,请重试'))
     } finally { setDeleting(false) }
+  }
+
+  // 大白话解读只读取已保存的策略源码；未保存的改动不会进入解读结果
+  const handleExplain = async () => {
+    if (!strategyId || explaining) return
+    setExplaining(true)
+    setExplanation('')
+    setExplainError('')
+    try {
+      const res = await api.strategyExplain(strategyId)
+      setExplanation(res.explanation || 'AI 未返回解读内容')
+    } catch (e: any) {
+      setExplainError(String(e?.message ?? '解读失败，请稍后重试'))
+    } finally {
+      setExplaining(false)
+    }
   }
 
   // ===== 左侧导航分区 =====
@@ -940,6 +962,31 @@ export function StrategySettingsDialog({ strategyId, onClose, onSaved, onAiModif
                   </div>
                 </div>
               </div>
+
+              {/* 大白话解读：一键把已保存策略翻译成人话，只读不改策略 */}
+              {(explanation || explainError || explaining) && (
+                <div className="max-h-[32vh] shrink-0 overflow-y-auto border-t border-border/40 bg-base/40 px-5 py-3">
+                  <div className="flex items-center justify-between">
+                    <div className="flex items-center gap-2">
+                      <MessageSquare className="h-3.5 w-3.5 text-accent" />
+                      <span className="text-xs font-semibold text-foreground">大白话解读</span>
+                      <span className="text-[10px] text-muted/60">基于已保存的策略代码</span>
+                    </div>
+                    <button aria-label="关闭解读" onClick={() => { setExplanation(''); setExplainError('') }}
+                      className="p-1 rounded hover:bg-elevated transition-colors cursor-pointer"><X className="h-3.5 w-3.5 text-muted" /></button>
+                  </div>
+                  {explaining ? (
+                    <div className="mt-3 flex items-center gap-2 text-xs text-muted"><span className="h-3 w-3 border-2 border-accent/30 border-t-accent rounded-full animate-spin" />解读中…</div>
+                  ) : explainError ? (
+                    <div className="mt-2 text-xs text-danger">{explainError}</div>
+                  ) : (
+                    <>
+                      <div className="mt-2 whitespace-pre-wrap text-xs leading-6 text-secondary">{explanation}</div>
+                      <div className="mt-2 text-[10px] text-muted/50">AI 解读仅供参考，不构成投资建议。</div>
+                    </>
+                  )}
+                </div>
+              )}
             </>
           ) : (
             <div className="flex flex-1 items-center justify-center py-16 text-sm text-muted">加载失败</div>
@@ -962,6 +1009,13 @@ export function StrategySettingsDialog({ strategyId, onClose, onSaved, onAiModif
                 <span className="mr-1 inline-flex items-center gap-1.5 text-[11px] text-amber-400/90" title="改动需点击「保存设置」后生效">
                   <span className="h-1.5 w-1.5 rounded-full bg-amber-400" />有未保存的改动
                 </span>
+              )}
+              {detail && (
+                <button onClick={handleExplain} disabled={explaining}
+                  title="把已保存的策略规则翻译成大白话（只读，不修改策略）"
+                  className="inline-flex items-center gap-1.5 h-8 px-3 rounded-lg border border-border bg-surface text-xs text-secondary hover:text-accent hover:border-accent/30 transition-colors cursor-pointer disabled:opacity-50">
+                  <MessageSquare className="h-3.5 w-3.5" />{explaining ? '解读中…' : '大白话解读'}
+                </button>
               )}
               {onAiModify && (detail?.source === 'ai' || detail?.source === 'custom') && (
                 <button onClick={onAiModify}

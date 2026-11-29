@@ -238,7 +238,7 @@ Execute the minimum sufficient verification based on the scope of the change. Th
 | Strategies or monitoring | Parameter changes, cache invalidation, asset switching, restart/concurrency paths |
 | Backtesting | Signal day vs. fill day, T+1, fees, slippage, non-fillable cases, data gaps |
 | Caching or performance | Hit/invalidation tests, concurrent snapshot tests; before/after benchmarks when necessary |
-| Frontend components or pages | `pnpm build`, plus manual checks of loading, empty, error, switching, and realtime refresh states |
+| Frontend components or pages | `pnpm test` (Vitest) + `pnpm build`, plus manual checks of loading, empty, error, switching, and realtime refresh states |
 | Frontend and backend contract changes together | Targeted backend tests + frontend build + corresponding page integration check |
 | Files, Docker, or cross-platform logic | Normal path, permission/capability-missing, and target-unavailable failure paths |
 
@@ -250,6 +250,7 @@ uv run pytest tests/path/to/test_x.py -q
 uv run ruff check app/path.py tests/path.py
 
 cd frontend
+pnpm test
 pnpm build
 
 git diff --check
@@ -257,7 +258,7 @@ git diff --check
 
 - For the backend, run at least the tests of the affected module, not just a single newly added test.
 - New files and this change must not introduce Ruff warnings. Do not reformat the whole repository in a feature PR just to clean up historical warnings.
-- Any frontend TypeScript, component, style, or API type change requires at least one `pnpm build`.
+- Any frontend TypeScript, component, style, or API type change requires at least one `pnpm test` and one `pnpm build`.
 - Before committing, run `git diff --check` and confirm the final diff contains no debug code or unrelated files.
 
 ## 10. PR Submission Requirements
@@ -674,7 +675,7 @@ The measure of following this guide is not how much documentation is written, bu
 | 策略或监控 | 参数变更、缓存失效、资产切换、重启/并发相关路径 |
 | 回测 | 信号日与成交日、T+1、费用、滑点、不可成交、数据缺口 |
 | 缓存或性能 | 命中/失效测试、并发快照测试；必要时提供前后基准 |
-| 前端组件或页面 | `pnpm build`，并手工检查加载、空、错、切换和实时刷新状态 |
+| 前端组件或页面 | `pnpm test`（Vitest）+ `pnpm build`，并手工检查加载、空、错、切换和实时刷新状态 |
 | 前后端契约同时变化 | 后端定向测试 + 前端构建 + 对应页面联调 |
 | 文件、Docker 或跨平台逻辑 | 正常路径、权限/能力缺失和目标不可用的失败路径 |
 
@@ -686,6 +687,7 @@ uv run pytest tests/path/to/test_x.py -q
 uv run ruff check app/path.py tests/path.py
 
 cd frontend
+pnpm test
 pnpm build
 
 git diff --check
@@ -693,7 +695,7 @@ git diff --check
 
 - 后端至少运行受影响模块的测试，不应只运行新加的单个测试。
 - 新增文件和本次改动不得引入 Ruff 告警。不要为清理历史告警而在功能 PR 中全仓格式化。
-- 前端任何 TypeScript、组件、样式或 API 类型改动至少执行一次 `pnpm build`。
+- 前端任何 TypeScript、组件、样式或 API 类型改动至少执行一次 `pnpm test` 和一次 `pnpm build`。
 - 提交前必须运行 `git diff --check`，并检查最终 diff 不含调试代码和无关文件。
 
 ## 10. PR 提交要求

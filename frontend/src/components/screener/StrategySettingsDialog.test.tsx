@@ -15,6 +15,7 @@ import type { StrategyDetail } from '@/lib/api'
 
 const mocks = vi.hoisted(() => ({
   saveConfig: vi.fn(async (_id: string, _payload: Record<string, unknown>) => ({ ok: true })),
+  explain: vi.fn(async (_id: string) => ({ explanation: '大白话：它只挑收盘价大于 10 的股票。' })),
   detail: null as unknown,
   download: vi.fn(),
 }))
@@ -28,6 +29,7 @@ vi.mock('@/lib/api', () => ({
     strategyResetConfig: vi.fn(async () => ({ ok: true })),
     strategyDelete: vi.fn(async () => ({ ok: true })),
     strategyGetSource: vi.fn(async () => ({ code: '', source: 'custom' })),
+    strategyExplain: mocks.explain,
     customSignalsOptions: vi.fn(async () => ({ fields: [{ key: 'close', label: '收盘价' }], groups: [], stringFields: [] })),
     customSignalsList: vi.fn(async () => ({ signals: [] })),
     factorColumns: vi.fn(async () => ({ columns: [] })),
@@ -129,6 +131,7 @@ function setNumberInput(input: HTMLInputElement, v: string) {
 
 beforeEach(() => {
   mocks.saveConfig.mockClear()
+  mocks.explain.mockClear().mockResolvedValue({ explanation: '大白话：它只挑收盘价大于 10 的股票。' })
   mocks.download.mockReset().mockResolvedValue(undefined)
   mocks.detail = makeDetail()
 })
@@ -288,6 +291,25 @@ it('the last overlay condition is deletable back to 不叠加', async () => {
   await act(async () => { findButton('保存设置').click() })
   const [, payload] = mocks.saveConfig.mock.calls[0]
   expect(payload.overlay_filter).toEqual([])
+})
+
+it('translates a saved strategy into plain language without changing settings', async () => {
+  await render()
+  await act(async () => { findButton('大白话解读').click() })
+
+  expect(mocks.explain).toHaveBeenCalledWith('test_strategy')
+  expect(container.textContent).toContain('它只挑收盘价大于 10 的股票')
+  expect(container.textContent).toContain('基于已保存的策略代码')
+  expect(mocks.saveConfig).not.toHaveBeenCalled()
+})
+
+it('shows the explanation error inline and keeps the dialog usable', async () => {
+  mocks.explain.mockRejectedValueOnce(new Error('AI 未配置，请先在设置中配置 AI 服务'))
+  await render()
+  await act(async () => { findButton('大白话解读').click() })
+
+  expect(container.textContent).toContain('AI 未配置，请先在设置中配置 AI 服务')
+  expect(container.textContent).toContain('保存设置')
 })
 
 it('composite strategy only exposes the children section', async () => {

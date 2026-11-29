@@ -84,6 +84,39 @@ FUNDAMENTAL_FACTORS: dict[str, dict[str, Any]] = {
         "table": "margin_metrics", "column": "margin_short_ratio", "price_ratio": False,
         "freq": "daily",
     },
+    # --- 估值历史 (baostock, 日频; 北交所无数据, 保持 null) ---
+    "pe_ttm": {
+        "table": "valuation_metrics", "column": "pe_ttm", "price_ratio": False,
+        "freq": "daily",
+    },
+    "pb_mrq": {
+        "table": "valuation_metrics", "column": "pb_mrq", "price_ratio": False,
+        "freq": "daily",
+    },
+    "ps_ttm": {
+        "table": "valuation_metrics", "column": "ps_ttm", "price_ratio": False,
+        "freq": "daily",
+    },
+    "pcf_ttm": {
+        "table": "valuation_metrics", "column": "pcf_ttm", "price_ratio": False,
+        "freq": "daily",
+    },
+    # --- ST 名单 (东财, 日频; 已收录区间内未命中为 0) ---
+    "st_flag": {
+        "table": "st_metrics", "column": "is_st", "price_ratio": False,
+        "freq": "daily", "fill": 0.0,
+    },
+    # --- 申万行业变迁 (报告期式: 计入日次一交易日起前向填充) ---
+    "sw_l1_code": {
+        "table": "sw_industry_metrics", "column": "l1_code", "price_ratio": False,
+    },
+    "sw_l2_code": {
+        "table": "sw_industry_metrics", "column": "l2_code", "price_ratio": False,
+    },
+    # --- 上市/退市状态 (报告期式: 上市日/退市日事件驱动) ---
+    "is_listed": {
+        "table": "lifecycle_metrics", "column": "is_listed", "price_ratio": False,
+    },
 }
 
 FUNDAMENTAL_FACTOR_NAMES = frozenset(FUNDAMENTAL_FACTORS)
@@ -107,6 +140,10 @@ _TABLE_SYNC_HINTS = {
     "metrics": "请先在 数据 → 财务同步 拉取财务数据",
     "lhb_metrics": "请先在 /eastmoney 页同步龙虎榜",
     "margin_metrics": "请先在 /eastmoney 页同步融资融券",
+    "valuation_metrics": "请先在 参考数据 页同步估值历史",
+    "st_metrics": "请先在 参考数据 页同步 ST 名单",
+    "sw_industry_metrics": "请先在 参考数据 页同步申万行业变迁",
+    "lifecycle_metrics": "请先在 参考数据 页同步上市退市状态",
 }
 
 

@@ -21,6 +21,15 @@ from app.strategy.scoring import VIRTUAL_SCORING_DEPENDENCIES
 # 策略开发精简指南路径 (随 backend/app 打包进 Docker, 避免 .dockerignore 排除 docs/ 导致运行时缺失)
 GUIDE_PATH = Path(__file__).resolve().parent / "prompts" / "strategy-guide-compact.md"
 
+_COMMON_CONSTRAINTS = """通用约束（所有策略默认遵守；与用户明确规则冲突时，安全与数据口径优先）:
+1. 禁止未来函数：filter_history/filter_minute_history 中每一行只能使用该行及之前的数据；禁止 shift(-N)、负向 rolling、对全表 max/last/cum_* 后再回填历史行。
+2. 确定性：不得使用 datetime.now/date.today/random/网络/环境变量；同一输入必须得到同一结果。
+3. A股制度：默认 T+1、涨跌停不可成交、停牌/ST/新股不可买；做多策略不假设可做空；不硬编码具体股票代码或历史日期。
+4. 鲁棒性：处理空表、空值、缺失列、除零；参数用 params.get 并显式转 float/int；信号列 fill_null(False)；策略函数不得主动抛异常。
+5. 数据口径：只使用指南列出的字段和当前信号；不引用财务/扩展/盘中/资金流数据；date 参数先 fromisoformat 再比较。
+6. 克制过拟合：可调参数不超过 8 个；每条规则能用一句话解释；禁止堆叠仅对历史样本有效的条件。
+7. 性能：优先向量化；回看窗口和循环规模有明确上限；禁止逐行 O(n²)。"""
+
 _SYSTEM_PREFIX = """你是A股量化策略设计专家。根据用户描述的需求，参考下方的《策略开发指南》生成一个完整的策略Python文件。
 
 文件与范围铁律（不可违反）:
@@ -37,6 +46,7 @@ _SYSTEM_PREFIX = """你是A股量化策略设计专家。根据用户描述的�
 5. 优先使用 Polars 表达式、窗口函数、聚合和 with_columns/filter 实现，避免逐行/逐股 Python 循环；只有表达式难以描述的复杂状态机才使用 partition_by/to_dicts
 6. 直接输出Python代码，不要输出其他内容
 7. 元数据必须使用模块顶层的 META = {...} 或 META: dict = {...}，不得省略或改名；并且必须定义所选执行后端要求的策略入口
+""" + _COMMON_CONSTRAINTS + """
 
 --- 策略开发指南 ---
 
@@ -182,6 +192,20 @@ def _dotted_name(node: ast.AST) -> str | None:
     return ".".join(reversed(parts))
 
 
+def _is_negative_int_literal(node: ast.AST | None) -> bool:
+    """判断字面量是否为负整数 (`-1` 在 AST 中是 UnaryOp(USub, Constant(1)))。"""
+    if isinstance(node, ast.Constant):
+        return isinstance(node.value, int) and not isinstance(node.value, bool) \
+            and node.value < 0
+    if isinstance(node, ast.UnaryOp) and isinstance(node.op, ast.USub):
+        operand = node.operand
+        return isinstance(operand, ast.Constant) \
+            and isinstance(operand.value, int) \
+            and not isinstance(operand.value, bool) \
+            and operand.value > 0
+    return False
+
+
 def _top_level_assignment(
     tree: ast.Module,
     name: str,
@@ -317,6 +341,7 @@ class AIStrategyGenerator:
         # 验证
         try:
             self._validate_safety(code)
+            self._validate_ai_constraints(code)
         except SyntaxError as e:
             return {
                 "code": code,
@@ -377,14 +402,19 @@ class AIStrategyGenerator:
     @staticmethod
     def needs_structural_repair(result: dict) -> bool:
         error = result.get("error") or ""
-        return error.startswith("解析META失败:") or error in {
-            _POLARS_ENTRYPOINT_ERROR,
-            _MATRIX_ENTRYPOINT_ERROR,
-            _MINUTE_ENTRYPOINT_ERROR,
-        } or error.startswith((
-            "META.params", "META.scoring", "生成结果执行后端", "分钟策略 META.timeframes",
-            "ENTRY_SIGNALS", "EXIT_SIGNALS",
-        ))
+        return (
+            error.startswith("解析META失败:")
+            or error.startswith("通用约束：")
+            or error in {
+                _POLARS_ENTRYPOINT_ERROR,
+                _MATRIX_ENTRYPOINT_ERROR,
+                _MINUTE_ENTRYPOINT_ERROR,
+            }
+            or error.startswith((
+                "META.params", "META.scoring", "生成结果执行后端", "分钟策略 META.timeframes",
+                "ENTRY_SIGNALS", "EXIT_SIGNALS",
+            ))
+        )
 
     def _validate_signals(self, code: str, *, execution_backend: str) -> None:
         tree = ast.parse(code)
@@ -655,6 +685,51 @@ META = {{...}}，{entrypoint_requirement}。只输出完整 Python 代码。
                 folded = _fold_string(node.slice)
                 if folded is not None:
                     _reject_dunder_text(folded, "下标访问")
+
+    @staticmethod
+    def _validate_ai_constraints(code: str) -> None:
+        """AI 专属通用约束: 只拦高置信的未来函数与非确定性时间调用。
+
+        与 `_validate_safety` 分开, 因为后者同时服务手动策略/内置种子/仓位策略,
+        不能把只针对 AI 生成的规则扩散到其他兼容链路。
+        """
+        tree = ast.parse(code)
+
+        time_aliases: set[str] = set()
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Import):
+                for alias in node.names:
+                    if alias.name == "datetime":
+                        time_aliases.add(alias.asname or "datetime")
+            elif isinstance(node, ast.ImportFrom) and node.module == "datetime":
+                for alias in node.names:
+                    if alias.name in {"date", "datetime"}:
+                        time_aliases.add(alias.asname or alias.name)
+
+        for node in ast.walk(tree):
+            if (
+                isinstance(node, ast.Call)
+                and isinstance(node.func, ast.Attribute)
+                and node.func.attr == "shift"
+            ):
+                argument = node.args[0] if node.args else next(
+                    (kw.value for kw in node.keywords if kw.arg in {"periods", "n"}),
+                    None,
+                )
+                if _is_negative_int_literal(argument):
+                    raise ValueError(
+                        "通用约束：禁止未来函数，策略不得使用负向 shift(-N)"
+                    )
+            if (
+                isinstance(node, ast.Call)
+                and isinstance(node.func, ast.Attribute)
+                and node.func.attr in {"now", "today", "utcnow"}
+            ):
+                dotted = _dotted_name(node.func)
+                if dotted is not None and dotted.split(".", 1)[0] in time_aliases:
+                    raise ValueError(
+                        "通用约束：禁止使用当前时间，策略必须对同一输入产生同一结果"
+                    )
 
     @staticmethod
     def _extract_meta(code: str) -> dict:

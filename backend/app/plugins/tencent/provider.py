@@ -17,7 +17,9 @@
   - volume 单位手 (与日 K 对齐, 实测 vol 求和与日 K 完全一致);
   - 分钟 amount 字段口径未确认, 用 volume×100×close 推算成交额(元), 不伪称上游原值;
     快照成交额为字段 37 (万元→元), 日K 无成交额字段, 同样按量×价推算;
-  - 上游只返回池化尾部数据, 按 start/end 窗口过滤; 超出深度的行自然缺失, 不伪造。
+  - 科创板 (688/689) 的 K 线成交量上游给的是股, 其余标的是手: provider 边界 /100 归一;
+  - 上游只返回池化尾部数据, 按 start/end 窗口过滤; 超出深度的行自然缺失, 不伪造;
+  - m5/m15/m30/m60 只通过 raw('minute_bars') 直取, 路由分钟存储目前只有 1m 一个维度。
 """
 from __future__ import annotations
 
@@ -33,6 +35,7 @@ import polars as pl
 
 from app.data_providers.base import ProviderRequestError
 from app.plugins.tencent.client import (
+    SUPPORTED_MINUTE_FREQS,
     TencentClient,
     TencentError,
     _to_float,
@@ -83,10 +86,28 @@ def probe_api_key(_api_key: str) -> tuple[bool, str]:
     return True, "该数据源无需 API Key"
 
 
-def _to_beijing_naive(value: datetime | None) -> datetime | None:
+def _to_beijing_naive(value: datetime | str | None) -> datetime | None:
     if value is None:
         return None
+    if isinstance(value, str):
+        try:
+            value = datetime.fromisoformat(value)
+        except ValueError:
+            return None
     return value.astimezone(timezone(timedelta(hours=8))).replace(tzinfo=None) if value.tzinfo else value
+
+
+def _volume_in_lots(symbol: str, volume: float | None) -> float | None:
+    """腾讯 K 线成交量归一为手: 科创板 688/689 上游给股, 其余给手。
+
+    科创板 ETF (588xxx) 不在例外内, 仍按手处理。
+    """
+    if volume is None:
+        return None
+    code = str(symbol or "").partition(".")[0]
+    if code.startswith(("688", "689")) and str(symbol or "").upper().endswith(".SH"):
+        return volume / 100.0
+    return volume
 
 
 def _minute_rows(
@@ -108,7 +129,7 @@ def _minute_rows(
         if end_dt is not None and dt > end_dt:
             continue
         close = _to_float(row[2])  # 行序: 时间, 开, 收, 高, 低, 量...
-        volume = _to_float(row[5])  # 手
+        volume = _volume_in_lots(symbol, _to_float(row[5]))
         if close is None or volume is None:
             continue
         high, low = _to_float(row[3]), _to_float(row[4])
@@ -218,7 +239,7 @@ def _daily_rows(
         if end_d is not None and d > end_d:
             continue
         close = _to_float(row[2])
-        volume = _to_float(row[5])
+        volume = _volume_in_lots(symbol, _to_float(row[5]))
         if close is None or volume is None:
             continue
         high, low = _to_float(row[3]), _to_float(row[4])
@@ -284,6 +305,22 @@ class TencentProvider:
                 str(params.get("code", "")), str(params.get("freq", "1m")),
                 int(params.get("count", 1000)),
             )
+        if kind == "minute_bars":
+            # 多周期直取: 返回与分钟路由同形的标准行, 不写入 1m 分钟仓库。
+            symbol = str(params.get("symbol") or params.get("code") or "")
+            freq = str(params.get("freq", "1m"))
+            if freq not in SUPPORTED_MINUTE_FREQS:
+                raise TencentError(f"不支持的腾讯分钟周期: {freq}")
+            code = to_code(symbol, str(params.get("asset_type", "stock")))
+            if code is None:
+                raise TencentError(f"无法识别的标的代码: {symbol}")
+            start_dt = _to_beijing_naive(params.get("start_time"))
+            end_dt = _to_beijing_naive(params.get("end_time"))
+            raw = client.minute_kline(code, freq, int(params.get("count", 1000)))
+            rows = _minute_rows(symbol, raw, start_dt, end_dt)
+            for row in rows:
+                row["freq"] = freq
+            return rows
         if kind == "day_intraday":
             return client.day_intraday(str(params.get("code", "")))
         if kind == "daily_kline":
@@ -464,10 +501,14 @@ class TencentProvider:
         freq: str = "1m",
         on_chunk_done: Callable[[int, int], None] | None = None,
     ) -> Iterator[pl.DataFrame]:
-        if not symbols or freq != "1m":
+        if not symbols:
             if on_chunk_done:
                 on_chunk_done(0, 0)
             return
+        if freq != "1m":
+            raise ProviderRequestError(
+                f"腾讯路由分钟存储仅支持 1m, 收到 {freq}; 多周期请用 raw('minute_bars')"
+            )
         client = self._get_client()
         start_dt = _to_beijing_naive(start_time)
         end_dt = _to_beijing_naive(end_time)

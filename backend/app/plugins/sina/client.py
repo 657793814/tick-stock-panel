@@ -24,6 +24,7 @@
 """
 from __future__ import annotations
 
+import json
 import logging
 import math
 import re
@@ -54,6 +55,7 @@ _BULLETIN_URL = (
     "https://vip.stock.finance.sina.com.cn/corp/go.php/vCB_Bulletin/"
     "stockid/{code}/page_type/{kind}.phtml"
 )
+_ADJUST_URL = "https://finance.sina.com.cn/realstock/company/{code}/{kind}.js"
 _REFERER = "https://finance.sina.com.cn"
 _QUOTE_RE = re.compile(r'hq_str_([a-z]{2})(\d{4,6})(_i)?="([^"]*)"')
 _BATCH_LIMIT = 50
@@ -670,3 +672,41 @@ class SinaClient:
         if not isinstance(payload, list):
             raise SinaError("新浪 K 线接口返回格式异常")
         return [row for row in payload if isinstance(row, dict)]
+
+    def adjust_factors(self, symbol: str, kind: str) -> list[dict]:
+        """新浪复权因子序列: [{date, factor, split?, dividend?}], 升序。
+
+        响应形如 `var sh600519qfq={...}` 且尾部可能挂注释块, 必须从第一个 `{`
+        起用 JSONDecoder.raw_decode 解析, 不能用 $ 锚定正则。
+        """
+        if kind not in ("qfq", "hfq"):
+            raise SinaError(f"不支持的复权因子类型: {kind}")
+        code = to_code(symbol)
+        if code is None:
+            raise SinaError(f"无法识别的标的代码: {symbol}")
+        text = self._get(_ADJUST_URL.format(code=code, kind=kind)).text
+        brace = text.find("{")
+        if brace < 0:
+            raise SinaError(f"新浪复权因子响应无 JSON ({code}/{kind})")
+        try:
+            payload, _ = json.JSONDecoder().raw_decode(text[brace:])
+        except json.JSONDecodeError as exc:
+            raise SinaError(f"新浪复权因子 JSON 解析失败 ({code}/{kind})") from exc
+        rows_raw = payload.get("data") if isinstance(payload, dict) else None
+        if not isinstance(rows_raw, list):
+            raise SinaError(f"新浪复权因子 data 结构异常 ({code}/{kind})")
+        rows: list[dict] = []
+        for item in rows_raw:
+            if not isinstance(item, dict):
+                continue
+            try:
+                factor = float(item["f"])
+                row = {"date": str(item["d"])[:10], "factor": factor}
+                if "s" in item or "u" in item:
+                    row.update(split=float(item["s"]), dividend=float(item["u"]))
+            except (KeyError, TypeError, ValueError) as exc:
+                raise SinaError(f"新浪复权因子行格式异常 ({code}/{kind})") from exc
+            if factor > 0:
+                rows.append(row)
+        rows.sort(key=lambda row: row["date"])
+        return rows

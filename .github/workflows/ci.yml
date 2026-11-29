@@ -1,22 +1,46 @@
 name: CI
 
-# 持续集成: 后端全量测试 + 前端构建。
+# 持续集成: 后端全量测试 + 前端单测/构建。
 # 与 release.yml 的分工: 这里不打包, 只守质量门 —
 # 后端含 Tier A 开放契约快照测试 (test_openapi_contract.py),
 # 开放面的任何变化都会在这里被拦下, 须有意识地更新快照。
+#
+# 成本相关的两处刻意设计:
+#   1. paths-ignore: 纯文档/素材改动(README、docs/、assets/、品牌图)不跑三平台。
+#      注意 — 若将来给 main 配了 required status checks, 被跳过的 workflow 会让
+#      PR 一直等不到检查结果; 那时删掉 paths-ignore 即可, 其余不用动。
+#   2. 每个 job 都设 timeout-minutes: 卡住的任务(尤其 Windows runner)不会
+#      白占 6 小时默认上限。
 on:
   push:
     branches: [main]
+    paths-ignore:
+      - 'docs/**'
+      - '**.md'
+      - 'assets/**'
+      - 'brand/**'
+      - 'LICENSE'
   pull_request:
     branches: [main]
+    paths-ignore:
+      - 'docs/**'
+      - '**.md'
+      - 'assets/**'
+      - 'brand/**'
+      - 'LICENSE'
 
+# 同一分支的新提交直接取消旧一轮, 不在废弃的提交上烧时间
 concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: true
 
+permissions:
+  contents: read
+
 jobs:
   backend:
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     defaults:
       run:
         working-directory: backend
@@ -34,11 +58,19 @@ jobs:
       - name: 安装依赖 (含 dev 测试链)
         run: uv sync --extra dev --frozen
 
+      # 只开「真 bug」档规则(E9 语法错 / F63, F7, F82 无效比较与未定义名)。
+      # 全量 ruff 存量还有 700+ 条风格告警, 现在开全量只会让 CI 常红;
+      # 这几条抓的是运行必崩的错误 —— 本次就抓到 2 处(见 walkforward 的
+      # itertools 漏导入、khunter_algorithms 的 date 漏导入)。
+      - name: 静态检查 (未定义名 / 语法错)
+        run: uv run ruff check --select E9,F63,F7,F82 app tests
+
       - name: 后端全量测试
         run: uv run pytest tests -q
 
   frontend:
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     defaults:
       run:
         working-directory: frontend
@@ -59,6 +91,13 @@ jobs:
 
       - name: 安装依赖
         run: pnpm install --frozen-lockfile
+
+      # 之前这里只跑 build: 类型能过就算过, 逻辑回归没人守。
+      # 单测约 60s(834 个用例), 比 build 还便宜。
+      # 限 2 个 worker: 默认按 CPU 核数开进程, 共享 runner 上会互相抢 CPU,
+      # 曾出现与代码无关的 5s 超时偶发失败(本地满核跑同样复现过)。
+      - name: 单元测试
+        run: pnpm test -- --maxWorkers=2
 
       - name: 构建 (tsc + vite)
         run: pnpm build

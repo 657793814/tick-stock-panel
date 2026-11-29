@@ -10,7 +10,7 @@ display_name: "新浪财经"
 runtime: none
 entry: app.plugins.sina.provider:SinaProvider
 check: app.plugins.sina.provider:availability
-datasets: [realtime, depth5, daily, minute, full_minute, financial]
+datasets: [realtime, depth5, daily, minute, full_minute, financial, adj_factor]
 description: |
   新浪财经免费公开接口, 无需注册和 token。路由能力:
   - 实时行情: Market_Center 分页枚举全市场 (沪深北, 约 80 只/页), 自带换手率、
@@ -23,16 +23,18 @@ description: |
   - 全量分钟: 上游无批量端点, 逐标的 1m 当日窗口 (修复轮 + 增量轮), 全市场一轮
     约 10 分钟量级; 个别标的失败记日志跳过, 不伪造缺失分钟;
   - 财务数据: 三大报表 + 财务指标 + 历史股本, 报告期经四类财报公告映射拿到公告日,
-    没有公告日的报告期不产出; 生成项目 canonical 列, 与因子门控同口径。
-  非路由直取 (provider.raw): _i 时点档案、估值快照、公告映射、原始报表字典。
+    没有公告日的报告期不产出; 生成项目 canonical 列, 与因子门控同口径;
+  - 除权因子: 新浪 qfq/hfq 累计因子反推项目单事件 ex_factor, 仅沪深个股, 北交所无因子。
+  非路由直取 (provider.raw): _i 时点档案、估值快照、公告映射、原始报表字典、复权因子原始序列。
 install_hint: "无需配置; 在 设置 → 数据源 → 能力路由 中选择「新浪财经」即可启用对应能力"
 homepage: "https://finance.sina.com.cn"
 usage_notes:
   - "实时行情: 全市场枚举约 70 页, 逐页节流 0.08s; 按标的补拉单次 ≤50 只"
   - "五档盘口: 量为股 → /100 转手; 无盘口时段价格全空时不造数"
-  - "日 K: 原始价, datalen 实测 ≤1800; 复权因子需另配 adj_factor_provider (如同花顺)"
+  - "日 K: 原始价, datalen 实测 ≤1800; 本源也可作为 adj_factor_provider, 不需另配"
+  - "复权因子: qfq 是累计除数、hfq 是累计乘数, 同日乘积为全期总因子; 反推为项目单事件 ex_factor; 北交所/基金不产出"
   - "分钟 K / 全量分钟: 1m datalen 实测 ≤1500 (约 6 交易日), 每日约 238 根, 偶有缺失分钟不插值"
   - "财务数据: 报告期→公告日映射来自四类财报公告页; 未来函数门控由 announce_date 保证"
   - "同花顺财务路由无股本表时, 其 shares 子表显式委托新浪股本历史 (能力互补, 非失败回退)"
-  - "raw('financial'/'shares'/'profile'/'valuation'/'announcements') 返回原始解析结果, 仅供诊断"
+  - "raw('financial'/'shares'/'profile'/'valuation'/'announcements'/'adjust_factors') 返回原始解析结果, 仅供诊断"
   - "上游需 Referer 请求头, GB18030 编码, 无 SLA; 失败时该能力不可用, 不静默回退其它源"

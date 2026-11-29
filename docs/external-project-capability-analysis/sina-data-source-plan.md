@@ -15,7 +15,7 @@
 | 方案分级 | **L2**：新增/扩展内置插件 `backend/app/plugins/sina/`，复用既有 provider / 能力矩阵 / 偏好路由，不改核心链路 |
 | 路由数据集 | `realtime`（全市场枚举 + 按标的补拉 + 指数补拉，含原生市值/PE/PB）、`depth5`、`daily`、`minute`、`full_minute`、`financial` |
 | 同花顺协作 | 同花顺（`fuyao`）财务路由缺股本 → 其 `get_financials("shares")` 显式委托新浪股本历史（能力互补，非失败回退）；同花顺仍提供三表/指标 |
-| 不声明路由 | `adj_factor`（新浪无可靠除权因子）、事件类（无对应能力）、`shares`（注册表无该能力槽位，作为 financial 子表落盘） |
+| 不声明路由 | 事件类（无对应能力）、`shares`（注册表无该能力槽位，作为 financial 子表落盘）；`adj_factor` 于阶段一补充后已声明（见文末更新记录） |
 | 核心源码改动 | **无**（插件自动发现；偏好白名单自动包含已注册插件）；仅插件内、前端标签与文档登记 |
 | 失败语义 | 路由/财务/日 K 请求失败 fail-closed（`ProviderRequestError`）；全量分钟逐标的失败隔离（记日志跳过，不让一只坏标的毁掉全市场轮次） |
 
@@ -70,7 +70,7 @@
 | 三大报表 + 财务指标 | `financial` 路由 + `raw("financial")` | **路由** | 用四类公告页建立 `period_end → announce_date`；无映射的报告期不产出（fail-closed） |
 | 股本历史（变动日/公告日） | `financial` 子表 `shares` + `raw("shares")` | **路由** | `get_financials("shares")` 输出 canonical `float_shares/total_shares`；同花顺财务路由缺此表时显式委托 |
 | 时点股本/财务（`_i`） | `raw("profile")` | **直取** | 无报告期，仅诊断 |
-| 除权因子 | `adj_factor` | **否** | 新浪无可靠除权事件序列；日 K 走原始价，复权由项目本地因子处理 |
+| 除权因子 | `adj_factor` | **是（阶段一补充）** | qfq/hfq 累计因子反推项目单事件 `ex_factor`；仅沪深个股，北交所/基金不产出 |
 
 ### 2.1 财务路由为何现在可做
 
@@ -168,7 +168,7 @@ docs/data-source-map.md / third-party-data-source-integration.md  # 更新能力
 
 - **接口稳定性**：公开接口无 SLA；字段位置/编码变化会 fail-closed 暴露，不猜字段。
 - **1m 完整性**：上游单日约 238 根且偶缺分钟，禁止插值；若下游要求严格 240 根，应切换 TickFlow/TdxQuant。
-- **日 K 深度**：`datalen≤1800`（2000 返回空）；按窗口切片避免静默截断；复权需另配 `adj_factor_provider`。
+- **日 K 深度**：`datalen≤1800`（2000 返回空）；按窗口切片避免静默截断；复权可由本源 `adj_factor` 或其他因子源承担。
 - **公告映射脆弱性**：中文标题解析失败或无分类页时该期跳过；若大量期缺失，财务因子会稀疏——上线前按标的抽检映射覆盖率。
 - **全量分钟负载**：无批量端点、全市场逐标的约 10 分钟量级；建议按标的池启用并设置合理刷新间隔。
 - **上游变更**：合并时确认插件自动发现、`plugin.yaml datasets` 白名单、前端 `source-labels.ts` 未冲突。
@@ -184,3 +184,12 @@ docs/data-source-map.md / third-party-data-source-integration.md  # 更新能力
 4. 同花顺 `shares` 委托新浪股本。
 5. 编写/扩充测试；后端定向 + 回归 + Ruff；前端标签测试与构建。
 6. 更新数据源地图与第三方整合文档；核对 diff 未触碰既有改动。
+
+---
+
+## 8. 阶段一更新（a-stock-data 整合）
+
+在 a-stock-data 能力整合阶段一补充 `adj_factor`：新浪 qfq（累计除数）与 hfq（累计乘数）
+同日乘积为全期总因子，据此反推项目单事件 `ex_factor`。仅沪深个股产出；北交所上游无
+复权因子文件（404）、基金使用 s/u 等差折算口径，均明确跳过。详细背景见
+`a-stock-data-plan.md`。

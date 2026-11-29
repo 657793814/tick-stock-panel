@@ -1024,19 +1024,45 @@ def ai_status(request: Request):
     }
 
 
-@router.get("/{strategy_id}/source")
-def get_strategy_source(strategy_id: str, request: Request):
-    """获取策略源文件内容（用于 AI 修改）"""
-
-    # 先查 StrategyEngine 获取文件路径
+def _strategy_source(strategy_id: str, request: Request) -> tuple[StrategyDef, str]:
+    """读取已保存策略的源码（AI 修改与解读共用，路径只来自策略注册表）。"""
     engine = _get_engine(request)
     s = _get_public_strategy(engine, strategy_id)
-
     path = s.file_path
     if not path or not path.exists():
         raise HTTPException(status_code=404, detail="策略源文件不存在")
+    return s, path.read_text(encoding="utf-8")
 
-    return {"code": path.read_text(encoding="utf-8"), "source": s.source}
+
+@router.get("/{strategy_id}/source")
+def get_strategy_source(strategy_id: str, request: Request):
+    """获取策略源文件内容（用于 AI 修改）"""
+    s, code = _strategy_source(strategy_id, request)
+    return {"code": code, "source": s.source}
+
+
+@router.post("/{strategy_id}/explain")
+async def explain_strategy(strategy_id: str, request: Request):
+    """把已保存策略翻译成大白话（只读，不改动策略）。"""
+    from app.services.ai_provider import (
+        ai_configured,
+        current_ai_model,
+        current_ai_provider,
+    )
+    from app.services.strategy_explainer import explain_strategy as explain
+
+    provider = current_ai_provider()
+    if not ai_configured(provider) or not (current_ai_model() or provider == "codex_cli"):
+        raise HTTPException(status_code=400, detail="AI 未配置，请先在设置中配置 AI 服务")
+
+    _, code = _strategy_source(strategy_id, request)
+    try:
+        explanation = await explain(code)
+    except Exception as e:
+        # 不回显供应商错误正文，避免把配置或授权信息带进响应。
+        logger.warning("策略解读失败: %s", type(e).__name__)
+        raise HTTPException(status_code=502, detail=f"AI 解读失败（{type(e).__name__}）") from e
+    return {"explanation": explanation}
 
 
 # ── 策略包 (bundle): 依赖感知的导出/检查/导入 ────────────────────────

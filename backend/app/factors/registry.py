@@ -92,7 +92,7 @@ def _financial(fid: str, label: str, desc: str) -> FactorSpec:
 
 
 def _event(fid: str, label: str, desc: str, group: str, **overrides) -> FactorSpec:
-    """日频事件因子 (龙虎榜/两融): 盘后披露, 次交易日生效, 无事件不影响前值。"""
+    """点时表因子 (日频事件/估值/行业/上市状态): 信息可得日次一交易日起生效。"""
     return FactorSpec(
         id=fid, label=label, group=group, formula_text=desc,
         kind="base", pit=True, pit_source="financial_announce",
@@ -360,6 +360,37 @@ _CATALOG: tuple[FactorSpec, ...] = (
     _event(
         "margin_short_ratio", "融券余额占比", "融券余额 / 流通市值(%), 做空压力存量",
         "融资融券",
+    ),
+    # --- 估值历史 (日频, baostock; T 日数据 T+1 生效; 不支持北交所) ---
+    _event(
+        "pe_ttm", "市盈率TTM(日频)", "日频滚动市盈率, 负值代表亏损; 与 pb_latest 的时点口径不同",
+        "估值", unit="ratio",
+    ),
+    _event(
+        "pb_mrq", "市净率MRQ(日频)", "日频最新报告期市净率", "估值", unit="ratio",
+    ),
+    _event(
+        "ps_ttm", "市销率TTM(日频)", "日频滚动市销率", "估值", unit="ratio",
+    ),
+    _event(
+        "pcf_ttm", "市现率TTM(日频)", "日频滚动市现率(经营现金流口径)", "估值", unit="ratio",
+    ),
+    # --- 风险警示 / 行业变迁 / 上市状态 (点时表) ---
+    _event(
+        "st_flag", "ST标记", "当日是否 ST/*ST (1/0); 已收录区间内未命中为 0",
+        "风险警示", scale_free=False,
+    ),
+    _event(
+        "sw_l1_code", "申万一级行业代码", "申万行业归属变迁史的 6 位一级代码 (如 480000), 按计入日生效",
+        "行业变迁", scale_free=False,
+    ),
+    _event(
+        "sw_l2_code", "申万二级行业代码", "申万行业归属变迁史的 6 位二级代码 (如 480300), 按计入日生效",
+        "行业变迁", scale_free=False,
+    ),
+    _event(
+        "is_listed", "是否在市", "上市日起 1, 退市次日起 0; 无生命周期记录为空",
+        "上市状态", scale_free=False,
     ),
 )
 

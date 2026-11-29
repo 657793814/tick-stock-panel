@@ -836,18 +836,62 @@ def sync_adj_factor(symbols: list[str], repo: KlineRepository,
 
 # ===== 分钟 K 同步 =====
 
-def _write_minute_partition(df: pl.DataFrame, minute_dir: Path, *, missing_only: bool = False) -> int:
-    """按日期原子合并。普通同步返回写入分区行数，定日修补与旧分区迁移只统计新增。"""
+_MINUTE_FREQS = ("1m", "5m", "15m", "30m", "60m")
+
+
+def _normalize_minute_freq(freq: str) -> str:
+    """周期白名单：未知周期明确拒绝，不静默按 1m 落盘。"""
+    value = str(freq or "1m").strip().lower()
+    if value not in _MINUTE_FREQS:
+        raise ValueError(f"不支持的分钟周期 {freq!r}，可选: {', '.join(_MINUTE_FREQS)}")
+    return value
+
+
+def _minute_freq_kwargs(freq: str) -> dict:
+    """1m 保留旧调用签名，兼容测试替身与既有扩展调用方。"""
+    return {"freq": freq} if freq != "1m" else {}
+
+
+def _minute_view_name(asset_type: str, freq: str) -> str:
+    """分钟 DuckDB 视图名：多周期走独立视图，避免 1m 历史视图混入其他周期。"""
+    base = "kline_etf_minute" if asset_type == "etf" else "kline_minute"
+    return base if freq == "1m" else f"{base}_multi"
+
+
+def _minute_dir_for_freq(minute_dir: Path, freq: str) -> Path:
+    """1m 沿用旧目录；多周期落独立目录，避免旧 glob/视图读到 m5~m60。"""
+    if freq == "1m":
+        return minute_dir
+    return minute_dir.parent / f"{minute_dir.name}_multi"
+
+
+def _write_minute_partition(
+    df: pl.DataFrame, minute_dir: Path, *, missing_only: bool = False, freq: str = "1m",
+) -> int:
+    """按日期原子合并。普通同步返回写入分区行数，定日修补与旧分区迁移只统计新增。
+
+    freq 默认 1m 保持历史调用方行为；非 1m 写入 *_multi/freq=X/date=Y 分区，
+    并在行内补 freq 列，读取侧按同一周期过滤，禁止跨周期混合。
+    """
+    freq = _normalize_minute_freq(freq)
     if df.is_empty():
         return 0
     keys = ["symbol", "datetime"]
     df = df.drop_nulls(keys)
     if df.is_empty():
         return 0
+    if freq != "1m":
+        if "freq" in df.columns and not df["freq"].drop_nulls().eq(freq).all():
+            raise ValueError(f"分钟帧 freq 列与请求周期 {freq} 不一致")
+        df = df.with_columns(pl.lit(freq).alias("freq"))
+    elif "freq" in df.columns:
+        df = df.drop("freq")  # 1m 历史分区无 freq 列，保持 schema 稳定
+    target_dir = _minute_dir_for_freq(minute_dir, freq)
     df = df.with_columns(pl.col("datetime").dt.date().alias("_trade_date"))
     written = 0
     for day_df in df.partition_by("_trade_date"):
-        out = minute_dir / f"date={day_df['_trade_date'][0]}" / "part.parquet"
+        prefix = "" if freq == "1m" else f"freq={freq}/"
+        out = target_dir / prefix / f"date={day_df['_trade_date'][0]}" / "part.parquet"
         incoming = day_df.drop("_trade_date")
         if missing_only:
             incoming = incoming.unique(subset=keys, keep="last")
@@ -1068,6 +1112,7 @@ def sync_minute_batch(
     on_segment: Callable[[pl.DataFrame], None] | None = None,
     asset_type: AssetType = "stock",
     raw_basis: bool = False,
+    freq: str = "1m",
 ) -> pl.DataFrame:
     """向选中的分钟源交付完整标的列表和时间窗;消费源返回的标准帧。
 
@@ -1079,11 +1124,12 @@ def sync_minute_batch(
     on_segment 每收到一帧立即调用(并非固定时间段),用于有界流式落盘;
     不传时保持原返回契约,合并帧后返回 DataFrame。
     """
+    freq = _normalize_minute_freq(freq)
     if not symbols:
         return pl.DataFrame()
     df, fallback = _try_custom_minute(
         symbols, start_time=start_time, end_time=end_time,
-        asset_type=asset_type, freq="1m", on_chunk_done=on_chunk_done, on_segment=on_segment,
+        asset_type=asset_type, freq=freq, on_chunk_done=on_chunk_done, on_segment=on_segment,
     )
     if not fallback:
         if on_segment is not None:
@@ -1091,6 +1137,11 @@ def sync_minute_batch(
                 on_segment(df)
             return pl.DataFrame()
         return df if df is not None else pl.DataFrame()
+
+    if freq != "1m":
+        raise ProviderRequestError(
+            f"TickFlow 分钟源不支持 {freq} 周期；多周期请在数据源设置中选择支持该周期的插件"
+        )
 
     # 旧业务入口只转交选项;SDK 请求分批与时间分段由 TickFlow Provider 决定。
     from app.data_providers.tickflow_provider import TickFlowMinuteOptions, TickFlowProvider
@@ -1419,12 +1470,17 @@ def fetch_minute_single(
     *,
     capset: CapabilitySet,
     raw_basis: bool = False,
+    freq: str = "1m",
 ) -> pl.DataFrame:
+    freq = _normalize_minute_freq(freq)
     source = minute_source_stamp()
-    key = (source, capset, symbol, trade_date, asset_type, raw_basis)
+    key = (source, capset, symbol, trade_date, asset_type, raw_basis, freq)
 
     def fetch():
-        frame = _fetch_minute_single(symbol, trade_date, asset_type, capset=capset, raw_basis=raw_basis)
+        frame = _fetch_minute_single(
+            symbol, trade_date, asset_type, capset=capset, raw_basis=raw_basis,
+            **_minute_freq_kwargs(freq),
+        )
         if source != minute_source_stamp():
             raise WorkBusyError("分钟数据源配置已变化，请重新加载")
         return frame
@@ -1433,7 +1489,8 @@ def fetch_minute_single(
 
 
 def _fetch_minute_single(
-    symbol: str, trade_date: date, asset_type: AssetType, *, capset: CapabilitySet, raw_basis: bool,
+    symbol: str, trade_date: date, asset_type: AssetType, *,
+    capset: CapabilitySet, raw_basis: bool, freq: str = "1m",
 ) -> pl.DataFrame:
     """实时拉取单股单日分钟 K(不写入本地)。
 
@@ -1449,12 +1506,14 @@ def _fetch_minute_single(
     # 按用户当前选择的分钟数据源路由，避免无提示跨源。
     df, fallback = _try_custom_minute(
         [symbol], start_time=start_time, end_time=end_time,
-        asset_type=asset_type, freq="1m",
+        asset_type=asset_type, freq=freq,
     )
     if not fallback:
         # 见 sync_minute_batch 同分支注释: df 在此必非 None。
         return df if df is not None else pl.DataFrame()
 
+    if freq != "1m":
+        raise ProviderRequestError(f"TickFlow 分钟源不支持 {freq} 周期；请切换支持多周期的插件")
     if not capset.has(Cap.KLINE_MINUTE_BY_SYMBOL):
         return pl.DataFrame()
 
@@ -1515,11 +1574,15 @@ def _as_beijing(d: datetime) -> datetime:
     return d if d.tzinfo is not None else d.replace(tzinfo=CN_TZ)
 
 
-def _latest_minute_datetime(repo: KlineRepository, asset_type: AssetType = "stock") -> datetime | None:
+def _latest_minute_datetime(
+    repo: KlineRepository, asset_type: AssetType = "stock", freq: str = "1m",
+) -> datetime | None:
     """本地分钟 K 数据的最新时间 (北京时区)。"""
     try:
-        table = "kline_etf_minute" if asset_type == "etf" else "kline_minute"
-        res = repo.execute_one(f"SELECT max(datetime) FROM {table}")
+        table = _minute_view_name(asset_type, freq)
+        suffix = "" if freq == "1m" else " WHERE freq = ?"
+        params = [] if freq == "1m" else [freq]
+        res = repo.execute_one(f"SELECT max(datetime) FROM {table}{suffix}", params)
         if res and res[0]:
             d = res[0]
             if isinstance(d, datetime):
@@ -1530,11 +1593,15 @@ def _latest_minute_datetime(repo: KlineRepository, asset_type: AssetType = "stoc
     return None
 
 
-def _earliest_minute_datetime(repo: KlineRepository, asset_type: AssetType = "stock") -> datetime | None:
+def _earliest_minute_datetime(
+    repo: KlineRepository, asset_type: AssetType = "stock", freq: str = "1m",
+) -> datetime | None:
     """本地分钟 K 数据的最早时间 (北京时区, 用于向前扩展的起点)。"""
     try:
-        table = "kline_etf_minute" if asset_type == "etf" else "kline_minute"
-        res = repo.execute_one(f"SELECT min(datetime) FROM {table}")
+        table = _minute_view_name(asset_type, freq)
+        suffix = "" if freq == "1m" else " WHERE freq = ?"
+        params = [] if freq == "1m" else [freq]
+        res = repo.execute_one(f"SELECT min(datetime) FROM {table}{suffix}", params)
         if res and res[0]:
             d = res[0]
             if isinstance(d, datetime):
@@ -1606,6 +1673,7 @@ def sync_and_persist_minute(
     asset_type: AssetType | None = None,
     repair_date: date | None = None,
     expected_source: MinuteSourceStamp | None = None,
+    freq: str = "1m",
 ) -> int:
     """同步分钟 K 并存到 Parquet。返回写入行数。
 
@@ -1617,6 +1685,7 @@ def sync_and_persist_minute(
     repair_date 指定北京时间的单日窗口，只补缺失记录，返回实际新增根数。
     未指定资产类型时按维表拆分股票/ETF，分别取数、落盘与刷新视图。
     """
+    freq = _normalize_minute_freq(freq)
     if not symbols:
         return 0
     source_stamp = minute_source_stamp()
@@ -1634,13 +1703,15 @@ def sync_and_persist_minute(
                         group, repo, capset, days=days, on_chunk_done=on_chunk_done,
                         extend_backward=extend_backward, force_full_days=force_full_days,
                         asset_type=asset, repair_date=repair_date, expected_source=source_stamp,
+                        **_minute_freq_kwargs(freq),
                     )
             return written
         asset_type = "stock"
     if asset_type not in {"stock", "etf"}:
         raise ValueError("分钟落库同步仅支持股票和 ETF")
 
-    minute_table = "kline_etf_minute" if asset_type == "etf" else "kline_minute"
+    minute_table = _minute_view_name(asset_type, freq)
+    minute_base_dir = "kline_etf_minute" if asset_type == "etf" else "kline_minute"
     minute_provider = source_stamp.provider
     # 自定义源的能力和请求失败时都 fail-closed；共享能力集可能包含第三方源增补。
     _, fallback, resolve_err = _resolve_minute_provider(minute_provider)
@@ -1675,12 +1746,12 @@ def sync_and_persist_minute(
         calendar_days = days
         last_dt = None
         if extend_backward:
-            end_time = _earliest_minute_datetime(repo, asset_type) or now
+            end_time = _earliest_minute_datetime(repo, asset_type, freq) or now
             calendar_days = int(days * 7 / 5) + (10 if days > 41 else 0)
         elif force_full_days:
             calendar_days = int(days * 7 / 5) + 5
         else:
-            last_dt = _latest_minute_datetime(repo, asset_type)
+            last_dt = _latest_minute_datetime(repo, asset_type, freq)
         # 只有追尾增量沿用精确分钟。历史首日从开盘前取，避免继承点击时刻。
         start_time = last_dt or datetime.combine(
             end_time.date() - timedelta(days=calendar_days), clock_time(9, 25), CN_TZ,
@@ -1696,7 +1767,7 @@ def sync_and_persist_minute(
 
     # 原生流式源每帧立即写盘, 核心不再积累全量;旧源仍保留 get_minute 返回契约。
     # 全量攒内存曾导致 1 年全市场分钟 K OOM 卡死 (3 亿行 / 数十 GB)。
-    minute_dir = repo.store.data_dir / minute_table
+    minute_dir = repo.store.data_dir / minute_base_dir
     raw_basis = minute_adjust.minute_basis_is_raw(repo.store.data_dir)
     written_box = [0]  # list 闭包, 绕过 Python 闭包外层赋值
 
@@ -1714,9 +1785,13 @@ def sync_and_persist_minute(
             if source_stamp != minute_source_stamp():
                 raise WorkBusyError("分钟数据源配置已变化，请重新补齐")
             if repair_date is not None:
-                written_box[0] += _write_minute_partition(seg_df, minute_dir, missing_only=True)
+                written_box[0] += _write_minute_partition(
+                    seg_df, minute_dir, missing_only=True, **_minute_freq_kwargs(freq),
+                )
             else:
-                written_box[0] += _write_minute_partition(seg_df, minute_dir)
+                written_box[0] += _write_minute_partition(
+                    seg_df, minute_dir, **_minute_freq_kwargs(freq),
+                )
 
     segment_days = preferences.get_minute_sync_segment_days()
     try:
@@ -1728,12 +1803,13 @@ def sync_and_persist_minute(
             on_segment=_persist,
             asset_type=asset_type,
             raw_basis=raw_basis,
+            **_minute_freq_kwargs(freq),
         )
     finally:
         # 后续批次失败时，先前已落盘的股票/ETF 分区仍需可查询。
         if written_box[0]:
-            d = repo.store.data_dir.as_posix()
-            repo.refresh_view(minute_table, f"{d}/{minute_table}/**/*.parquet")
+            written_dir = _minute_dir_for_freq(minute_dir, freq).as_posix()
+            repo.refresh_view(minute_table, f"{written_dir}/**/*.parquet")
 
     if written_box[0] == 0:
         return 0
