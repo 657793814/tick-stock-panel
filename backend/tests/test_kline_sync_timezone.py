@@ -47,6 +47,21 @@ def test_fetch_minute_single_window_is_beijing_wall_clock(monkeypatch):
     assert (end.date(), end.hour, end.minute) == (date(2026, 8, 14), 15, 5)
 
 
+def _pin_minute_provider(monkeypatch) -> None:
+    """把分钟源偏好整体钉成 tickflow, 让「落盘时的源戳」与 getter 桩保持一致。
+
+    _selected_minute_provider_name 会同时比对 preferences.load() 的原始值与
+    get_minute_data_provider() 的返回值: 本机若把 minute_data_provider 配成了
+    未注册的源 (如 tencent/fuyao), 只桩 getter 会被判定为「失效自定义源」,
+    返回 unavailable:<src> 哨兵, 同步直接 fail-closed 返回 0 —— 断言便拿不到窗口。
+    CI 上没有 preferences.json (默认为 tickflow) 所以不暴露, 本机则必挂。
+    """
+    monkeypatch.setattr(
+        kline_sync.preferences, "load", lambda: {"minute_data_provider": "tickflow"}
+    )
+    monkeypatch.setattr(kline_sync.preferences, "get_minute_data_provider", lambda: "tickflow")
+
+
 def _capture_minute_window(monkeypatch, tmp_path, local_dt: datetime, **kwargs) -> dict:
     """桩掉 sync_and_persist_minute 的外部依赖, 只截获传给取数层的时间窗口。
 
@@ -58,7 +73,7 @@ def _capture_minute_window(monkeypatch, tmp_path, local_dt: datetime, **kwargs) 
         captured.update(call_kwargs)
         return pl.DataFrame()
 
-    monkeypatch.setattr(kline_sync.preferences, "get_minute_data_provider", lambda: "tickflow")
+    _pin_minute_provider(monkeypatch)
     monkeypatch.setattr(kline_sync.preferences, "get_minute_sync_segment_days", lambda: 20)
     monkeypatch.setattr(kline_sync, "_cleanup_null_datetime_minute", lambda repo: None)
     monkeypatch.setattr(kline_sync, "_migrate_symbol_to_date_partition", lambda repo: None)
@@ -67,7 +82,9 @@ def _capture_minute_window(monkeypatch, tmp_path, local_dt: datetime, **kwargs) 
 
     repo = MagicMock()
     repo.store.data_dir = tmp_path
-    repo.execute_one = lambda sql: (local_dt,)
+    # 极值查询走 repo.execute_one(sql, params): 少接一个参数会抛 TypeError,
+    # 被 _latest_minute_datetime 的 except 吞掉 → 退化成 now(), 窗口断言全成空谈。
+    repo.execute_one = lambda sql, params=None: (local_dt,)
     kline_sync.sync_and_persist_minute(
         ["600000.SH"],
         repo,
