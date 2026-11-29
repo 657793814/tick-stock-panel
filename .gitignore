@@ -20,6 +20,10 @@ build/
 # 测试里把 MagicMock 当 data_dir 时, Path(mock) 会生成本地相对目录
 MagicMock/
 
+# pytest --basetemp=.pytest-tmp-xxx 留下的临时运行目录(含整份 data 快照), 一律不入库
+.pytest-tmp*/
+.pytest_tmp*/
+
 # ===== uv =====
 .uv/
 
