@@ -125,6 +125,10 @@
     <td width="50%" valign="top"><a href="./screenshots/监控中心.png"><img src="./screenshots/监控中心.png" alt="监控中心 Monitor"></a><br><b>监控中心 Monitor</b><br><sub>配置监控规则，追踪告警记录。</sub></td>
     <td width="50%" valign="top"><a href="./screenshots/市场环境分析.png"><img src="./screenshots/市场环境分析.png" alt="市场环境 Regime"></a><br><b>市场环境 Regime</b><br><sub>情绪周期、概念与行业主线。</sub></td>
   </tr>
+  <tr>
+    <td width="50%" valign="top"><a href="./screenshots/智能选股.png"><img src="./screenshots/智能选股.png" alt="智能选股 Smart Picks"></a><br><b>智能选股 Smart Picks</b><br><sub>进攻 / 稳健 / 观察三组榜单，附推荐理由与风险标签。</sub></td>
+    <td width="50%" valign="top"><a href="./screenshots/趋势研判.png"><img src="./screenshots/趋势研判.png" alt="趋势研判 Trend"></a><br><b>趋势研判 Trend</b><br><sub>趋势分 + 历史同状态概率分布，不猜点位。</sub></td>
+  </tr>
 </table>
 
 <div align="center">
