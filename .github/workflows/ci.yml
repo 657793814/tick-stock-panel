@@ -1,6 +1,6 @@
 name: CI
 
-# 持续集成: 后端全量测试 + 前端单测/构建。
+# 持续集成: 仓库洁净 + 后端全量测试 + 前端单测/构建。
 # 与 release.yml 的分工: 这里不打包, 只守质量门 —
 # 后端含 Tier A 开放契约快照测试 (test_openapi_contract.py),
 # 开放面的任何变化都会在这里被拦下, 须有意识地更新快照。
@@ -38,6 +38,18 @@ permissions:
   contents: read
 
 jobs:
+  # 最快的一道门: 不用装任何依赖, 5 秒内判死。
+  # 曾把 pytest 的 basetemp 目录(140M 假数据 / 3 万文件)整批 git add -A 进仓库,
+  # 之后 .git 永久背着这部分体积。这里在每次 push/PR 上守住「构建/测试产物不入库」。
+  hygiene:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: 仓库洁净检查 (产物不入库)
+        run: python3 scripts/check_repo_hygiene.py --no-worktree
+
   backend:
     runs-on: ubuntu-latest
     timeout-minutes: 30

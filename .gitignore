@@ -23,6 +23,8 @@ MagicMock/
 # pytest --basetemp=.pytest-tmp-xxx 留下的临时运行目录(含整份 data 快照), 一律不入库
 .pytest-tmp*/
 .pytest_tmp*/
+.pytest-basetemp*/
+.pytest_basetemp*/
 
 # ===== uv =====
 .uv/

@@ -10,6 +10,8 @@
 # 与 CI 的差异:
 #   - ci.yml 的 windows-mining-lock job 只在 Windows 跑 (原生锁/进程语义),
 #     macOS/Linux 本地不模拟; 如需覆盖见脚本内 MINING_LOCK_TESTS。
+#   - hygiene 检查本地多两件事: 扫工作区的 basetemp 残留、比对跑测试前后
+#     git status (确认用例没往仓库里写东西)。
 #
 # 任一步失败即以非零码退出, 失败摘要见末尾。
 
@@ -81,6 +83,16 @@ step_begin "预清理: pytest 临时目录残留"
 rm -rf "$TMPDIR"/pytest-of-* 2>/dev/null || true
 step_end 0 ""
 
+# ---------- 仓库洁净 ----------
+# 与 ci.yml 的 hygiene job 同口径: 已跟踪文件里不能有构建/测试产物;
+# 本机额外扫工作区里的 pytest basetemp 残留(CI 是干净 checkout, 无需扫)。
+# 踩过的坑: --basetemp 指到仓库内, 跑完 140M 假数据被 git add -A 整批提交。
+run_step "仓库洁净检查 (产物不入库 / 无 basetemp 残留)" "repo-hygiene" \
+  python3 "$ROOT/scripts/check_repo_hygiene.py"
+
+# 跑测试前记下工作区状态, 收尾时比对: 测试不该往仓库里写任何东西
+BEFORE_STATUS="$(git -C "$ROOT" status --porcelain -uall 2>/dev/null || true)"
+
 # ---------- backend job ----------
 if [[ $DO_BACKEND -eq 1 ]]; then
   if [[ $SKIP_INSTALL -eq 0 ]]; then
@@ -105,6 +117,20 @@ if [[ $DO_FRONTEND -eq 1 ]]; then
   fi
   run_step "前端: 构建 (pnpm build = tsc -b + vite)" "frontend-build" \
     bash -c "cd '$FRONTEND_DIR' && pnpm build"
+fi
+
+# ---------- 收尾: 工作区未被测试污染 ----------
+# 用例若把临时数据写进仓库(而不是 tmp_path / 仓库外目录), 这里立刻暴露:
+# 新增的改动/未跟踪文件就是证据。比起事后在 CI 上拦, 早一步更省事。
+step_begin "工作区未被测试污染"
+AFTER_STATUS="$(git -C "$ROOT" status --porcelain -uall 2>/dev/null || true)"
+if [[ "$AFTER_STATUS" == "$BEFORE_STATUS" ]]; then
+  step_end 0 ""
+else
+  step_end 1 "repo-polluted"
+  printf '\033[1;31m以下条目由本次测试新增, 说明有用例写进了仓库:\033[0m\n'
+  diff <(printf '%s\n' "$BEFORE_STATUS") <(printf '%s\n' "$AFTER_STATUS") \
+    | sed -n 's/^> /  /p' | head -20 || true
 fi
 
 # ---------- 摘要 ----------

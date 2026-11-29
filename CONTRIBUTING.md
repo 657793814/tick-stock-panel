@@ -253,13 +253,16 @@ cd frontend
 pnpm test
 pnpm build
 
+cd ..
 git diff --check
+python3 scripts/check_repo_hygiene.py
 ```
 
 - For the backend, run at least the tests of the affected module, not just a single newly added test.
 - New files and this change must not introduce Ruff warnings. Do not reformat the whole repository in a feature PR just to clean up historical warnings.
 - Any frontend TypeScript, component, style, or API type change requires at least one `pnpm test` and one `pnpm build`.
 - Before committing, run `git diff --check` and confirm the final diff contains no debug code or unrelated files.
+- Build and test artifacts must never be committed (`scripts/check_repo_hygiene.py` enforces this in CI). When isolating a test run, point `--basetemp` outside the repository, e.g. `uv run pytest tests -q --basetemp="$(mktemp -d)/pytest"`. A basetemp inside the repo holds a full fake `data/` snapshot (hundreds of MB) and previously ended up in the history through `git add -A`.
 
 ## 10. PR Submission Requirements
 
@@ -690,13 +693,16 @@ cd frontend
 pnpm test
 pnpm build
 
+cd ..
 git diff --check
+python3 scripts/check_repo_hygiene.py
 ```
 
 - 后端至少运行受影响模块的测试，不应只运行新加的单个测试。
 - 新增文件和本次改动不得引入 Ruff 告警。不要为清理历史告警而在功能 PR 中全仓格式化。
 - 前端任何 TypeScript、组件、样式或 API 类型改动至少执行一次 `pnpm test` 和一次 `pnpm build`。
 - 提交前必须运行 `git diff --check`，并检查最终 diff 不含调试代码和无关文件。
+- 构建/测试产物一律不入库，`scripts/check_repo_hygiene.py` 会在 CI 上拦。需要隔离跑用例时，`--basetemp` 必须指到仓库外：`uv run pytest tests -q --basetemp="$(mktemp -d)/pytest"`。指进仓库会生成整份假 `data/` 快照（数百 MB），历史上曾因此被 `git add -A` 提交。
 
 ## 10. PR 提交要求
 
@@ -724,6 +730,7 @@ PR 描述必须包含：
 - [ ] 错误路径 fail-closed，不会静默返回错误金融结果。
 - [ ] 测试能在未修复代码上失败，并在修复后通过。
 - [ ] 已执行适用的测试、构建、Ruff 和 `git diff --check`。
+- [ ] `python3 scripts/check_repo_hygiene.py` 通过（无构建/测试产物入库）。
 - [ ] 最终 diff 不含敏感数据、本地路径、调试输出和生成文件。
 
 ## 11. PR 复审流程
