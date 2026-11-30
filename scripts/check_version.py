@@ -9,6 +9,7 @@
   2. VERSION / 两份 pyproject.toml / _FALLBACK_VERSION / 两份 uv.lock 与它完全一致
      (委托 scripts/sync_versions.py)
   3. CHANGELOG.md 存在 ## [<version>] - YYYY-MM-DD 条目, 日期合法且不在未来
+     (「今天」按北京时间 Asia/Shanghai 判定, CI runner 默认 UTC 时会差 8 小时)
   4. CHANGELOG.md 最新的正式版本就是当前 version (防止发了版却没写日志)
   5. CHANGELOG.md 保留 ## [Unreleased] 段 (下一个版本的工作区)
   6. 传了 --tag 时, tag (vX.Y.Z) 必须与 version 一致
@@ -27,6 +28,7 @@ import datetime as dt
 import re
 import sys
 from pathlib import Path
+from zoneinfo import ZoneInfo
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts"))
@@ -38,6 +40,12 @@ SEMVER = re.compile(r"^(?P<major>0|[1-9]\d*)\.(?P<minor>0|[1-9]\d*)\.(?P<patch>0
 # 只认正式版本条目; [Unreleased] 与预发布条目单独处理
 RELEASE_HEADING = re.compile(r"^## \[(?P<ver>\d+\.\d+\.\d+)\] - (?P<date>\d{4}-\d{2}-\d{2})$")
 UNRELEASED_HEADING = re.compile(r"^## \[Unreleased\]", re.MULTILINE)
+BEIJING_TZ = ZoneInfo("Asia/Shanghai")
+
+
+def beijing_today() -> dt.date:
+    """发版日志的「今天」口径: 北京时间, 不受 CI runner 的 UTC 时区影响。"""
+    return dt.datetime.now(BEIJING_TZ).date()
 
 
 def read_changelog() -> tuple[list[tuple[str, str]], bool]:
@@ -101,7 +109,7 @@ def main() -> int:
             _, date = hits[0]
             try:
                 day = dt.date.fromisoformat(date)
-                today = dt.date.today()
+                today = beijing_today()
                 if day > today:
                     problems.append(f"CHANGELOG 里 {ver} 的日期 {date} 晚于今天, 不允许预填未来日期")
             except ValueError:

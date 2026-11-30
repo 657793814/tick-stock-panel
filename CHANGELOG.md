@@ -39,7 +39,9 @@
 ### 变更
  
 ### 修复
- 
+
+- **版本校验的日期不再受 CI 时区影响**：`scripts/check_version.py` 此前用 `date.today()`，CI runner 默认 UTC，在北京时间 00:00–08:00 发版时会把当天的 CHANGELOG 日期误判为「未来日期」。现在统一按北京时间（Asia/Shanghai）判定，并补了 UTC 环境下的回归测试。
+
 ### 文档
 
  
