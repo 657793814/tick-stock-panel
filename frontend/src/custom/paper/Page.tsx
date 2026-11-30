@@ -22,7 +22,7 @@ import { api, type PaperCompareRow, type PaperFill, type PaperHolding, type Pape
 import type { ChartMarker } from '@/lib/chart-types'
 import { StockDailyKChart, getDefaultRange } from '@/components/StockDailyKChart'
 import { QK } from '@/lib/queryKeys'
-import { selectableStrategies, strategyOptionLabel } from '@/lib/strategyLibrary'
+import { paperStrategies, strategyOptionLabel } from '@/lib/strategyLibrary'
 import { useQuoteStatus } from '@/lib/useSharedQueries'
 import { useSymbolTicks } from '@/lib/useSymbolTicks'
 import { useMarket, marketLabel, type Market } from '@/lib/market'
@@ -33,6 +33,7 @@ import { PageHeader } from '@/components/PageHeader'
 import { Modal } from '@/components/Modal'
 import { StrategyExecutionPanel } from './StrategyExecutionPanel'
 import { executionApi, executionKey, executionListKey, type ExecutionBinding } from './executionClient'
+import { resolveFocusAccount, rotationIndex, visibleBindings } from './capitalFlowModel'
 import { AnimatedNumber } from '@/components/motion/AnimatedNumber'
 import { PulseLine } from '@/components/motion/PulseLine'
 
@@ -360,7 +361,7 @@ function SetupCard({ accId, onDone, onCancel }: { accId: string; onDone: (create
 
   const autoQuery = (autoId ? (autoName || autoId) : autoSearch).trim().toLowerCase()
   const autoOptions: SuggestOption[] = autoKind === 'strategy'
-    ? selectableStrategies(strategiesQ.data?.presets ?? [], [autoId])
+    ? paperStrategies(strategiesQ.data?.presets ?? [], [autoId])
         .filter(s => !autoQuery || s.name.toLowerCase().includes(autoQuery) || s.id.toLowerCase().includes(autoQuery) || (s.tags ?? []).some(t => t.toLowerCase().includes(autoQuery)))
         .map(s => ({
           value: s.id,
@@ -1339,7 +1340,7 @@ function AutoRuleForm({ acc, onDone, onCancel }: { acc: string; onDone: () => vo
   const idQuery = matchId.trim().toLowerCase()
   const idOptions: SuggestOption[] = (() => {
     if (matchKind === 'strategy') {
-      return selectableStrategies(strategiesQ.data?.presets ?? [], [matchId])
+      return paperStrategies(strategiesQ.data?.presets ?? [], [matchId])
         .filter(s => !idQuery || s.name.toLowerCase().includes(idQuery) || s.id.toLowerCase().includes(idQuery))
         .slice(0, 8)
         .map(s => ({
@@ -1615,6 +1616,13 @@ function CompareView({ onCreateSingle }: { onCreateSingle: () => void }) {
   const [expanded, setExpanded] = useState<string | null>(null)
   // 资金全景右侧聚焦账户 (与终端展开解耦: 关掉终端仍保留聚焦)
   const [focusAcc, setFocusAcc] = useState<string | null>(null)
+  // 用户手动选中账户 (NODES / 中栏 / 终端) 时 +1, 让资金全景右侧轮播锁定在该账户;
+  // 初始为 0 不锁定, 保持默认每 5s 自动轮播。
+  const [lockTick, setLockTick] = useState(0)
+  const selectAccount = (acc: string) => {
+    setFocusAcc(acc)
+    setLockTick(t => t + 1)
+  }
   const [deleting, setDeleting] = useState<PaperCompareRow | null>(null)
   const [batchDeleteOpen, setBatchDeleteOpen] = useState(false)
   const qc = useQueryClient()
@@ -1649,7 +1657,11 @@ function CompareView({ onCreateSingle }: { onCreateSingle: () => void }) {
     [feedQ.data],
   )
   const executionQ = useQuery({ queryKey: executionListKey, queryFn: executionApi.list, enabled: rows.length > 0, refetchInterval: 60_000, retry: false })
-  const executionByAccount = new Map(executionQ.data?.bindings.map(b => [b.account, b]))
+  // 只保留有对应账户的绑定: 旧版本删账户未清理绑定文件会留下孤儿, 点选后会跳错账户。
+  const executionByAccount = useMemo(
+    () => new Map(visibleBindings(executionQ.data?.bindings ?? [], rows).map(b => [b.account, b])),
+    [executionQ.data, rows],
+  )
   // 排序后的账户列表 (节点条 / 资金全景右侧账户共用)
   const sorted = useMemo(() => {
     const dir = sort.desc ? -1 : 1
@@ -1676,7 +1688,9 @@ function CompareView({ onCreateSingle }: { onCreateSingle: () => void }) {
   const totalHoldings = rows.reduce((s, r) => s + (r.holdings_count ?? 0), 0)
   const lastSettle = rows.map(r => r.last_nav_date).filter(Boolean).sort().at(-1) ?? null
   const selectedRow = sorted.find(r => r.account === expanded) ?? null
-  const focused = sorted.find(r => r.account === (focusAcc ?? expanded ?? feedQ.data?.items[0]?.account)) ?? sorted[0] ?? null
+  // 焦点只解析到真实存在的账户; 孤儿绑定/已删账户不会让焦点漂到错误对象。
+  const focusAccountId = resolveFocusAccount(sorted, focusAcc, expanded ?? feedQ.data?.items[0]?.account)
+  const focused = sorted.find(r => r.account === focusAccountId) ?? null
   const feedItems = feedQ.data?.items ?? []
   // 左栏: 真实成交回报聚合出的标的流 (同一标的按笔数排序)
   const symbols = useMemo<FlowSymbol[]>(() => {
@@ -1909,7 +1923,7 @@ function CompareView({ onCreateSingle }: { onCreateSingle: () => void }) {
                         key={`${r.account}-${i}`}
                         type="button"
                         onClick={() => {
-                          setFocusAcc(r.account)
+                          selectAccount(r.account)
                           setExpanded(r.account)
                         }}
                         className={cn('tf-node-chip', active && 'is-active', r.status === 'frozen' && 'is-frozen')}
@@ -1935,7 +1949,7 @@ function CompareView({ onCreateSingle }: { onCreateSingle: () => void }) {
             <PnlBoard
               rows={sorted}
               onOpen={r => {
-                setFocusAcc(r.account)
+                selectAccount(r.account)
                 setExpanded(r.account)
               }}
             />
@@ -1947,9 +1961,10 @@ function CompareView({ onCreateSingle }: { onCreateSingle: () => void }) {
               focusAccount={focused}
               orders={feedItems}
               totals={feedQ.data?.totals}
-              onSelectAccount={acc => setFocusAcc(acc)}
+              lockTick={lockTick}
+              onSelectAccount={selectAccount}
               onOpenTerminal={acc => {
-                setFocusAcc(acc.account)
+                selectAccount(acc.account)
                 setExpanded(acc.account)
               }}
             />
@@ -1978,7 +1993,7 @@ function CompareView({ onCreateSingle }: { onCreateSingle: () => void }) {
           </div>
         )}
       </div>
-      {createOpen && <BatchCreateModal onClose={() => setCreateOpen(false)} onCreated={() => setCreateOpen(false)} />}
+      {createOpen && <BatchCreateModal accounts={rows} onClose={() => setCreateOpen(false)} onCreated={() => setCreateOpen(false)} />}
       {baseOpen && <BaseDefaultsModal onClose={() => setBaseOpen(false)} />}
       {deleting && (
         <DeleteAccountModal
@@ -2006,7 +2021,7 @@ function CompareView({ onCreateSingle }: { onCreateSingle: () => void }) {
 // ================================================================
 type BatchSourceRow = { name: string; kind: 'strategy' | 'rule'; matchId: string }
 
-function BatchCreateModal({ onClose, onCreated }: { onClose: () => void; onCreated: (count: number) => void }) {
+function BatchCreateModal({ accounts, onClose, onCreated }: { accounts: PaperCompareRow[]; onClose: () => void; onCreated: (count: number) => void }) {
   const qc = useQueryClient()
   const defaults = loadNewAccountDefaults()
   const { market: globalMarket } = useMarket()
@@ -2035,6 +2050,18 @@ function BatchCreateModal({ onClose, onCreated }: { onClose: () => void; onCreat
     staleTime: 60_000,
   })
   const rulesQ = useQuery({ queryKey: QK.monitorRules, queryFn: api.monitorRulesList, staleTime: 30_000 })
+
+  // 同一策略可能已被其他账户用参数跟单或旧事件规则跟单: 选中时提示, 避免无意重复。
+  const executionQ = useQuery({ queryKey: executionListKey, queryFn: executionApi.list, retry: false })
+  const strategyUsage = useMemo(() => {
+    const usage = new Map<string, number>()
+    for (const b of executionQ.data?.bindings ?? []) usage.set(b.strategy_id, (usage.get(b.strategy_id) ?? 0) + 1)
+    for (const acc of accounts) for (const rule of acc.auto_rules ?? []) {
+      if (rule.match_kind !== 'strategy') continue
+      usage.set(rule.match_id, (usage.get(rule.match_id) ?? 0) + 1)
+    }
+    return usage
+  }, [executionQ.data, accounts])
 
   const m = useMutation({
     mutationFn: () =>
@@ -2091,16 +2118,16 @@ function BatchCreateModal({ onClose, onCreated }: { onClose: () => void; onCreat
   }, [cmpQ.data])
   const isUsedStrategy = (id: string) => usedStrategyIds.has(id)
 
-  // 一键加入: 在全部可选策略中过滤掉已用过的策略 (避免重复绑同一策略),
+  // 一键加入: 在全部可用股票策略中过滤掉已用过的策略 (避免重复绑同一策略),
   // 仍按 matchId 去重；统计可用数量用于按钮文案与禁用态。
   const addAllStrategies = () => {
-    const addable = selectableStrategies(strategiesQ.data?.presets ?? []).filter(p => !usedStrategyIds.has(p.id))
+    const addable = paperStrategies(strategiesQ.data?.presets ?? []).filter(p => !usedStrategyIds.has(p.id))
     setRows(prev => {
       const seen = new Set(prev.map(r => r.matchId))
       return [...prev, ...addable.filter(p => !seen.has(p.id)).map(p => ({ name: p.name || p.id, kind: 'strategy' as const, matchId: p.id }))]
     })
   }
-  const allStrategyCount = selectableStrategies(strategiesQ.data?.presets ?? []).filter(p => !usedStrategyIds.has(p.id)).length
+  const allStrategyCount = paperStrategies(strategiesQ.data?.presets ?? []).filter(p => !usedStrategyIds.has(p.id)).length
   const usedCount = usedStrategyIds.size
 
   const valid = rows.length >= 1
@@ -2112,21 +2139,22 @@ function BatchCreateModal({ onClose, onCreated }: { onClose: () => void; onCreat
   const quickQuery = quickId.trim().toLowerCase()
   const used = (s: { id: string }) => isUsedStrategy(s.id)
   const quickOptions: SuggestOption[] = quickKind === 'strategy'
-    ? selectableStrategies(strategiesQ.data?.presets ?? [], [quickId])
+    ? paperStrategies(strategiesQ.data?.presets ?? [], [quickId])
         .filter(s => !quickQuery || s.name.toLowerCase().includes(quickQuery) || s.id.toLowerCase().includes(quickQuery) || (s.tags ?? []).some(t => t.toLowerCase().includes(quickQuery)))
         .map(s => ({
           value: s.id,
           label: strategyOptionLabel(s),
           desc: s.description || undefined,
-          // 已绑用过的策略加「已使用」标签, 与一键加入的过滤口径一致
+          // 已绑用过的策略加「已使用」标签, 与一键加入的过滤口径一致;
+          // 其他账户已在跟同一策略时额外提示, 避免跨通道重复。
           used: used(s),
-          badges: used(s)
-            ? ['已使用', ...(s.library?.group_name ? [s.library.group_name] : []), ...(s.timeframes ?? []).map(tf => tf === '1d' ? '日线' : tf === '1m' ? '分钟' : tf), ...(s.tags ?? []).slice(0, 2)]
-            : [
-                ...(s.library?.group_name ? [s.library.group_name] : []),
-                ...(s.timeframes ?? []).map(tf => tf === '1d' ? '日线' : tf === '1m' ? '分钟' : tf),
-                ...(s.tags ?? []).slice(0, 2),
-              ],
+          badges: [
+            ...(used(s) ? ['已使用'] : []),
+            ...(strategyUsage.get(s.id) ? [`${strategyUsage.get(s.id)} 个账户在跟`] : []),
+            ...(s.library?.group_name ? [s.library.group_name] : []),
+            ...(s.timeframes ?? []).map(tf => tf === '1d' ? '日线' : tf === '1m' ? '分钟' : tf),
+            ...(s.tags ?? []).slice(0, 2),
+          ],
         }))
     : (rulesQ.data?.rules ?? [])
         .filter(r => !quickQuery || r.name.toLowerCase().includes(quickQuery) || r.id.toLowerCase().includes(quickQuery))
@@ -2199,6 +2227,9 @@ function BatchCreateModal({ onClose, onCreated }: { onClose: () => void; onCreat
                   {isUsedStrategy(r.matchId) && (
                     <span className="shrink-0 rounded bg-warning/15 px-1 py-px text-[9px] text-warning">已使用</span>
                   )}
+                  {r.kind === 'strategy' && strategyUsage.get(r.matchId) ? (
+                    <span className="shrink-0 rounded bg-accent/15 px-1 py-px text-[9px] text-accent" title="该策略已被其他账户通过参数跟单或旧事件规则跟单">{strategyUsage.get(r.matchId)} 个账户在跟</span>
+                  ) : null}
                   <input
                     value={r.name}
                     onChange={e => setRows(prev => prev.map((x, j) => (j === i ? { ...x, name: e.target.value } : x)))}
@@ -2705,17 +2736,20 @@ interface FlowStrategy {
 
 /** 资金全景: 行情 → 策略 → 账户 三栏资本流, 曲线与粒子持续流动。
  *  右栏账户每 5s 自动轮播 (悬停暂停), 点击策略/节点可立即跳转。 */
-function CapitalFlowStage({ symbols, strategies, accounts, focusAccount, orders, totals, onOpenTerminal, onSelectAccount }: {
+function CapitalFlowStage({ symbols, strategies, accounts, focusAccount, orders, totals, lockTick, onOpenTerminal, onSelectAccount }: {
   symbols: FlowSymbol[]
   strategies: FlowStrategy[]
   accounts: PaperCompareRow[]
   focusAccount: PaperCompareRow | null
   orders: PaperLiveItem[]
   totals?: PaperLiveTotals
+  lockTick: number
   onOpenTerminal: (acc: PaperCompareRow) => void
   onSelectAccount: (acc: string) => void
 }) {
   const [idx, setIdx] = useState(0)
+  // 用户手动选中后锁定轮播, 停在该账户便于操作; 点「继续」恢复自动轮播。
+  const [locked, setLocked] = useState(false)
   // 轮播顺序: 最近有真实委托的账户优先; 顺序仅在账户集合变化时重排,
   // 避免每 5s 流水刷新导致下标跳号 (表现为「暂停/卡顿」)。
   const rotation = useMemo(() => {
@@ -2730,21 +2764,34 @@ function CapitalFlowStage({ symbols, strategies, accounts, focusAccount, orders,
   const rotationRef = useRef(rotation)
   rotationRef.current = rotation
 
-  // 外部点击节点/策略时跳到该账户
+  // 外部点击节点/策略时跳到该账户; 目标不在轮播中 (已删/孤儿) 时保持当前位置
   useEffect(() => {
     if (!focusAccount) return
-    const i = rotationRef.current.findIndex(a => a.account === focusAccount.account)
-    if (i >= 0) setIdx(i)
+    setIdx(prev => rotationIndex(rotationRef.current, focusAccount.account, prev))
   }, [focusAccount?.account])
 
-  // 每 5s 轮播下一个账户 (不因悬停/数据刷新暂停)
+  // 用户手动选中账户 (lockTick 变化) → 锁定轮播, 停在该账户便于操作
   useEffect(() => {
-    if (count <= 1) return
+    if (lockTick > 0) setLocked(true)
+  }, [lockTick])
+
+  // 每 5s 轮播下一个账户; locked 时停止自动切换
+  useEffect(() => {
+    if (locked || count <= 1) return
     const id = window.setInterval(() => setIdx(i => (i + 1) % count), 5000)
     return () => window.clearInterval(id)
-  }, [count])
+  }, [locked, count])
 
-  const account = rotation[Math.min(idx, Math.max(0, count - 1))] ?? focusAccount ?? null
+  // 中栏只列有跟单绑定的账户; 其余账户补在末尾, 保证从资金全景中栏能点到任意账户。
+  const uncoveredAccounts = useMemo(
+    () => accounts.filter(a => !strategies.some(s => s.account === a.account)),
+    [accounts, strategies],
+  )
+
+  // 锁定态以焦点账户为准 (不受 rotation 重排/下标竞争影响); 自动轮播才跟 idx。
+  const account = locked && focusAccount
+    ? rotation.find(a => a.account === focusAccount.account) ?? focusAccount
+    : rotation[Math.min(idx, Math.max(0, count - 1))] ?? focusAccount ?? null
   const accountOrders = account ? orders.filter(o => o.account === account.account) : []
 
   // 光子通道: 左栏标的 → 策略核心 → 右栏账户。走三栏之间的空档, 不做满屏连线。
@@ -2927,11 +2974,11 @@ function CapitalFlowStage({ symbols, strategies, accounts, focusAccount, orders,
           <div className="tf-core-head">
             <span className="tf-core-orb" aria-hidden="true" />
             <div className="min-w-0">
-              <div className="tf-col-head"><span>STRATEGY LIBRARY</span></div>
+              <div className="tf-col-head"><span>FOLLOW BINDINGS</span></div>
               <div className="text-[9px] text-muted">
                 {strategies.length > 0
-                  ? `${strategies.filter(s => s.enabled).length} 启用 / ${strategies.length} 策略`
-                  : '策略库同步中'}
+                  ? `${strategies.filter(s => s.enabled).length} 启用 / ${strategies.length} 绑定 · 按账户计${uncoveredAccounts.length ? ` · +${uncoveredAccounts.length} 未绑定` : ''}`
+                  : '跟单绑定同步中'}
               </div>
             </div>
           </div>
@@ -2959,7 +3006,26 @@ function CapitalFlowStage({ symbols, strategies, accounts, focusAccount, orders,
                 </span>
               </button>
             ))}
-            {strategies.length === 0 && <div className="tf-col-empty">策略库同步中…</div>}
+            {uncoveredAccounts.map(a => (
+              <button
+                key={`unbound-${a.account}`}
+                type="button"
+                onClick={() => onSelectAccount(a.account)}
+                title={`${a.name} · ${a.account} · 无跟单绑定 · 点击聚焦`}
+                className={cn('tf-strategy-item', 'is-unbound', a.account === account?.account && 'is-active')}
+              >
+                <span className="tf-strategy-led is-off" />
+                <span className="min-w-0 flex-1">
+                  <span className="flex items-center gap-1">
+                    <span className="truncate text-[12px]">{a.name}</span>
+                    <span className="tf-strategy-tag is-off">—</span>
+                  </span>
+                  <span className="block truncate font-mono text-[9px] text-muted">未跟单绑定</span>
+                </span>
+                <span className="font-mono text-[9px] text-muted">—</span>
+              </button>
+            ))}
+            {strategies.length === 0 && uncoveredAccounts.length === 0 && <div className="tf-col-empty">跟单绑定同步中…</div>}
           </div>
           <div className="tf-core-metrics">
             <div><span>委托流水</span><b>{orderTotal}</b></div>
@@ -2994,7 +3060,7 @@ function CapitalFlowStage({ symbols, strategies, accounts, focusAccount, orders,
                   </div>
                   <div className="mt-0.5 flex items-center gap-1.5 font-mono text-[9px] text-muted">
                     <span className="truncate">{account.account}</span>
-                    <span className="tf-account-badge">AUTO 5s</span>
+                    <span className="tf-account-badge">{locked ? 'LOCKED' : 'AUTO 5s'}</span>
                   </div>
                 </div>
                 <button
@@ -3089,12 +3155,23 @@ function CapitalFlowStage({ symbols, strategies, accounts, focusAccount, orders,
                   <button
                     key={a.account}
                     type="button"
-                    onClick={() => setIdx(i)}
+                    onClick={() => { setIdx(i); onSelectAccount(a.account); setLocked(true) }}
                     aria-label={a.name}
                     className={cn('tf-pager-dot', i === idx && 'is-active')}
                   />
                 ))}
-                <span className="ml-auto text-[9px] text-muted">5s 轮播</span>
+                {locked ? (
+                  <button
+                    type="button"
+                    onClick={() => setLocked(false)}
+                    className="ml-auto rounded bg-accent/15 px-1.5 py-0.5 text-[9px] text-accent transition-colors hover:bg-accent/25"
+                    title="恢复每 5 秒自动轮播"
+                  >
+                    已锁定 · 继续
+                  </button>
+                ) : (
+                  <span className="ml-auto text-[9px] text-muted">5s 轮播</span>
+                )}
               </div>
             </div>
           ) : (

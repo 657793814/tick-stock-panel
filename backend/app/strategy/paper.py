@@ -309,6 +309,12 @@ def delete_account(data_dir: Path, account_id: str = DEFAULT_ACCOUNT_ID, *, forc
         root = accounts_base(data_dir) / validate_account_id(account_id)
         if root.exists():
             shutil.rmtree(root)
+        # 级联清理 paper_execution 跟单状态: 否则账户已删但绑定残留,
+        # 列表出现找不到账户文件夹的孤儿绑定。清理失败不阻断账户删除。
+        try:
+            _execution_state_path(data_dir, account_id).unlink(missing_ok=True)
+        except OSError as e:
+            logger.warning("paper execution state cleanup failed for %s: %s", account_id, e)
         return {"holdings": holdings, "pending_orders": pending}, None
 
 
@@ -372,6 +378,11 @@ def batch_delete_accounts(
             root = accounts_base(data_dir) / validate_account_id(item["id"])
             if root.exists():
                 shutil.rmtree(root)
+            # 与单账户删除一致: 级联清理绑定状态, 失败不阻断整批删除
+            try:
+                _execution_state_path(data_dir, item["id"]).unlink(missing_ok=True)
+            except OSError as e:
+                logger.warning("paper execution state cleanup failed for %s: %s", item["id"], e)
         return stats
 
 

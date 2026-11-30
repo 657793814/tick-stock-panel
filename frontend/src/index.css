@@ -2542,6 +2542,7 @@ html:not(.dark) .tf-neon-main::before { opacity: 0.5; }
   animation: tf-card-in 0.45s both;
 }
 .tf-strategy-item.is-off { opacity: 0.5; }
+.tf-strategy-item.is-unbound { opacity: 0.55; border-style: dashed; }
 .tf-strategy-led { width: 3px; height: 14px; flex-shrink: 0; border-radius: 2px; }
 .tf-strategy-led.is-buy {
   background: hsl(var(--bull));

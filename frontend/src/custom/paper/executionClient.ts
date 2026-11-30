@@ -68,7 +68,7 @@ async function request<T>(account: string, endpoint: string, method = 'GET', bod
 }
 
 export const executionApi = {
-  list: () => request<{ bindings: Array<{ account: string; name: string; enabled: boolean; status: string; message: string }> }>('default', 'bindings'),
+  list: () => request<{ bindings: Array<{ account: string; name: string; strategy_id: string; enabled: boolean; status: string; message: string }> }>('default', 'bindings'),
   state: (account: string) => request<{ binding: ExecutionBinding | null }>(account, 'state'),
   preview: (account: string, source: ExecutionSource) => request<ExecutionPreview>(account, 'preview', 'POST', source),
   bind: (account: string, source: ExecutionSource, revision: string, disableLegacy: boolean) =>

@@ -34,6 +34,26 @@ def _mk_account(client: TestClient, acc: str = "del_me", cash: float = 1000000) 
     assert r.status_code == 200
 
 
+def _exec_binding_path(tmp_path: Path, acc: str) -> Path:
+    return tmp_path / "user_data" / "extensions" / "paper_execution" / f"{acc}.json"
+
+
+def _mk_exec_binding(tmp_path: Path, acc: str) -> Path:
+    """模拟 paper_execution 扩展写入的跟单状态文件 (删除账户时须一并清理)。"""
+    path = _exec_binding_path(tmp_path, acc)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps({
+        "version": 1,
+        "account": acc,
+        "snapshot": {"name": "demo", "strategy_id": "s1"},
+        "revision": "x",
+        "enabled": True,
+        "status": "running",
+        "message": "",
+    }, ensure_ascii=False), encoding="utf-8")
+    return path
+
+
 def test_delete_empty_account(client: TestClient, tmp_path: Path):
     _mk_account(client)
     r = client.delete("/api/paper/account?account=del_me")
@@ -41,6 +61,34 @@ def test_delete_empty_account(client: TestClient, tmp_path: Path):
     assert not (tmp_path / "paper" / "accounts" / "del_me").exists()
     ids = {a["id"] for a in client.get("/api/paper/accounts").json()["accounts"]}
     assert "del_me" not in ids
+
+
+def test_delete_account_cleans_execution_binding(client: TestClient, tmp_path: Path):
+    """删除账户须一并清理 paper_execution 绑定状态, 避免残留孤儿绑定 (47>45 漂移)。"""
+    _mk_account(client, "with_bind")
+    binding = _mk_exec_binding(tmp_path, "with_bind")
+    assert binding.exists()
+    r = client.delete("/api/paper/account?account=with_bind")
+    assert r.status_code == 200 and r.json()["ok"] is True
+    assert not binding.exists()
+
+
+def test_delete_rejected_keeps_execution_binding(client: TestClient, tmp_path: Path):
+    """fail-closed 拒绝删除时, 绑定状态文件必须保留 (拒绝时不动任何数据)。"""
+    _mk_account(client, "keep_bind")
+    fills = tmp_path / "paper" / "accounts" / "keep_bind" / "fills.jsonl"
+    fills.parent.mkdir(parents=True, exist_ok=True)
+    fills.write_text(json.dumps({
+        "seq": 1, "ts": "2026-10-14T10:00:00+08:00", "date": "2026-10-13",
+        "order_id": "o1", "symbol": "600519.SH", "asset_type": "stock",
+        "side": "buy", "qty": 100, "price": 1500.0, "fee": 5.0, "kind": "fill",
+    }, ensure_ascii=False) + "\n", encoding="utf-8")
+    assert client.post("/api/paper/rebuild?account=keep_bind").status_code == 200
+    binding = _mk_exec_binding(tmp_path, "keep_bind")
+    assert client.delete("/api/paper/account?account=keep_bind").status_code == 400
+    assert binding.exists()  # 拒绝时绑定状态不能丢
+    assert client.delete("/api/paper/account?account=keep_bind&force=true").status_code == 200
+    assert not binding.exists()
 
 
 def test_delete_missing_account_404(client: TestClient):
@@ -96,6 +144,32 @@ def test_batch_delete_empty_accounts(client: TestClient, tmp_path: Path):
     assert not (tmp_path / "paper" / "accounts" / "b2").exists()
     ids = {a["id"] for a in client.get("/api/paper/accounts").json()["accounts"]}
     assert "b1" not in ids and "b2" not in ids
+
+
+def test_batch_delete_cleans_execution_bindings(client: TestClient, tmp_path: Path):
+    """批量删除每个账户都须清理对应绑定; 被拒绝账户的绑定保留 (不误删)。"""
+    _mk_account(client, "bx1")
+    _mk_account(client, "bx2")
+    _mk_account(client, "bx_holding")
+    fills = tmp_path / "paper" / "accounts" / "bx_holding" / "fills.jsonl"
+    fills.parent.mkdir(parents=True, exist_ok=True)
+    fills.write_text(json.dumps({
+        "seq": 1, "ts": "2026-10-14T10:00:00+08:00", "date": "2026-10-13",
+        "order_id": "o1", "symbol": "600519.SH", "asset_type": "stock",
+        "side": "buy", "qty": 100, "price": 1500.0, "fee": 5.0, "kind": "fill",
+    }, ensure_ascii=False) + "\n", encoding="utf-8")
+    assert client.post("/api/paper/rebuild?account=bx_holding").status_code == 200
+    b1 = _mk_exec_binding(tmp_path, "bx1")
+    b2 = _mk_exec_binding(tmp_path, "bx2")
+    bref = _mk_exec_binding(tmp_path, "bx_holding")
+    r = client.post("/api/paper/accounts/batch-delete", json={
+        "account_ids": ["bx1", "bx2", "nope", "bx_holding"], "force": False,
+    })
+    assert r.status_code == 200
+    assert r.json()["total_deleted"] == 2
+    assert r.json()["total_refused"] == 2
+    assert not b1.exists() and not b2.exists()
+    assert bref.exists()  # 有持仓被拒绝的账户, 绑定状态必须保留
 
 
 def test_batch_delete_rejects_invalid_id(client: TestClient):

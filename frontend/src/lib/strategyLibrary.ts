@@ -19,6 +19,13 @@ export function strategyOptionLabel(item: StrategyChoice): string {
   return `${item.name || item.id}${item.library?.archived ? '（已归档）' : ''}`
 }
 
+/** 模拟盘与跟单只交易股票: 过滤掉只声明 etf/fx/futures 的策略, 未声明 asset_types 的保持可见。 */
+export function paperStrategies<T extends StrategyChoice & { asset_types?: readonly string[] }>(items: readonly T[], selected: readonly string[] = []): T[] {
+  const keep = new Set(selected)
+  return selectableStrategies(items, selected)
+    .filter(item => keep.has(item.id) || !item.asset_types?.length || item.asset_types.includes('stock'))
+}
+
 export function strategyChoiceGroups<T extends StrategyChoice>(items: readonly T[]) {
   const groups = new Map<string, { id: string; name: string; items: T[] }>()
   for (const item of items) {

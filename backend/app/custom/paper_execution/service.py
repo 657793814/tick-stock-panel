@@ -90,6 +90,7 @@ class ExecutionService:
                         {
                             "account": state["account"],
                             "name": state["snapshot"]["name"],
+                            "strategy_id": state["snapshot"]["strategy_id"],
                             "enabled": state["enabled"],
                             "status": state["status"],
                             "message": state["message"],
