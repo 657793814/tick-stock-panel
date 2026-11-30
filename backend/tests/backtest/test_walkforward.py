@@ -310,6 +310,32 @@ class _ErrorService(_FakeService):
         return _FakeResult(stats={}, error="no data")
 
 
+def test_window_date_coverage_rejects_sparse_window():
+    """折窗口只有零星行情日时覆盖率不足，必须判为无效折。
+
+    原检查只验「区间内至少有一条数据」，训练/测试区间大面积缺 K 线仍算有效折，
+    样本外复利被不可靠的折污染。
+    """
+    from app.backtest.walkforward import window_date_coverage
+
+    trading = ["2024-01-02", "2024-01-03", "2024-02-01"]
+    # 窗口内 22 个交易日只覆盖 2 个 → 不足 50%
+    cov = window_date_coverage(
+        trading, date(2024, 1, 1), date(2024, 1, 31)
+    )
+    assert cov["available_days"] == 2
+    assert cov["expected_days"] >= 20
+    assert not cov["sufficient"]
+
+
+def test_window_date_coverage_accepts_full_window():
+    from app.backtest.walkforward import window_date_coverage
+
+    trading = [f"2024-01-{d:02d}" for d in range(2, 31)]
+    cov = window_date_coverage(trading, date(2024, 1, 1), date(2024, 1, 31))
+    assert cov["sufficient"]
+
+
 def test_walkforward_skips_folds_without_optimized_params():
     """训练区间没优化出参数 (best_params=None) -> 跳过, 不用默认参数硬跑 OOS 伪装成有效折。"""
     opt, svc = _NoParamsOptimizer(), _FakeService()

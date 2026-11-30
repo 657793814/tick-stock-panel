@@ -190,7 +190,8 @@ def test_load_minute_for_fills_returns_compact_arrays():
       1) cache 值类型必须是 float64 ndarray (不能是 object, 也不能是臃肿的 DataFrame)。
       2) load 时已做 .cast(Float64), _resolve_minute_fill 直接整数索引可用。
     """
-    df = _sample_minute_df()
+    # 加载层现在带完整性护栏，夹具须用覆盖全交易时段的 241 根 bar
+    df = _full_session_minute_df()
     repo = _FakeRepo(df)
     result = BacktestEngine._load_minute_for_fills(
         repo, ["000001.SZ"], {"2024-01-02"}, "stock",
@@ -201,10 +202,61 @@ def test_load_minute_for_fills_returns_compact_arrays():
     assert isinstance(arr, np.ndarray)
     assert arr.dtype == np.float64
     # 列顺序 = _MINUTE_NUMERIC_COLS (open=0, high=1, low=2, close=3, volume=4, amount=5)
-    assert arr.shape == (4, 6)
+    assert arr.shape == (241, 6)
     # 端到端: load → resolve 不抛异常
     price = BacktestEngine._resolve_minute_fill(arr, None, "buy")
     assert price is not None and price > 0
+
+
+def _full_session_minute_df(symbol: str = "000001.SZ") -> pl.DataFrame:
+    """构造覆盖 09:30–11:30 与 13:00–15:00 的完整分钟K（241 根）。"""
+    times = ([datetime(2024, 1, 2, 9, 30) + timedelta(minutes=i) for i in range(121)]
+             + [datetime(2024, 1, 2, 13, 0) + timedelta(minutes=i) for i in range(120)])
+    n = len(times)
+    return pl.DataFrame({
+        "symbol": [symbol] * n,
+        "datetime": times,
+        "open": [10.0] * n, "high": [10.1] * n, "low": [9.9] * n, "close": [10.05] * n,
+        "volume": [100] * n, "amount": [10.05 * 100 * 100] * n,
+    })
+
+
+def test_load_minute_for_fills_keeps_full_session():
+    """完整交易日数据必须保留，避免完整性校验误伤正常回测。"""
+    result = BacktestEngine._load_minute_for_fills(
+        _FakeRepo(_full_session_minute_df()), ["000001.SZ"], {"2024-01-02"}, "stock",
+    )
+    assert ("000001.SZ", "2024-01-02") in result
+    assert result[("000001.SZ", "2024-01-02")].shape[0] == 241
+
+
+def test_load_minute_for_fills_drops_incomplete_day():
+    """残缺分钟数据（bar 数不足）不得当作精确成交数据进入 cache。
+
+    分钟K精确成交要求完整覆盖目标交易日；只有零星几根 bar 时按日K口径降级，
+    否则 VWAP / 穿越价会用极少样本算出失真的「精确」价格。
+    """
+    repo = _FakeRepo(_sample_minute_df())  # 4 根 bar，首末时间够但数量明显不足
+    result = BacktestEngine._load_minute_for_fills(
+        repo, ["000001.SZ"], {"2024-01-02"}, "stock",
+    )
+    assert ("000001.SZ", "2024-01-02") not in result
+
+
+def test_load_minute_for_fills_drops_missing_open_session():
+    """缺少早盘时段的分钟数据不得进入 cache（时段覆盖检查）。"""
+    base = datetime(2024, 1, 2, 13, 0)
+    n = 40
+    df = pl.DataFrame({
+        "symbol": ["000001.SZ"] * n,
+        "datetime": [base + timedelta(minutes=i) for i in range(n)],  # 13:00-13:39，无早盘
+        "open": [10.0] * n, "high": [10.1] * n, "low": [9.9] * n, "close": [10.0] * n,
+        "volume": [100] * n, "amount": [10.0 * 100 * 100] * n,
+    })
+    result = BacktestEngine._load_minute_for_fills(
+        _FakeRepo(df), ["000001.SZ"], {"2024-01-02"}, "stock",
+    )
+    assert ("000001.SZ", "2024-01-02") not in result
 
 
 def test_load_minute_for_fills_handles_missing_dates():
@@ -268,18 +320,20 @@ def test_polars_panel_minute_fill_independent_of_current_close():
     参考线若含收盘则会随 c5 漂移, 成交价跟着变。
     """
     fills = {}
+    # 完整性护栏要求覆盖全交易时段；用完整日数据（首根开盘 9.5、盘中最高 10.6）
+    # 才能走分钟精确成交路径，否则会降级日 K 而测不到参考线的前视修复。
+    _times = ([datetime(2024, 1, 5, 9, 30) + timedelta(minutes=i) for i in range(121)]
+              + [datetime(2024, 1, 5, 13, 0) + timedelta(minutes=i) for i in range(120)])
+    _n = len(_times)
     minute = pl.DataFrame({
-        "symbol": ["A", "A"],
-        "datetime": [
-            datetime(2024, 1, 5, 9, 31),
-            datetime(2024, 1, 5, 10, 0),
-        ],
-        "open": [9.5, 9.5],
-        "high": [10.6, 10.6],
-        "low": [9.4, 9.4],
-        "close": [9.5, 9.5],
-        "volume": [100.0, 100.0],
-        "amount": [9.5 * 100.0 * 100, 9.5 * 100.0 * 100],
+        "symbol": ["A"] * _n,
+        "datetime": _times,
+        "open": [9.5] * _n,
+        "high": [10.6] * _n,
+        "low": [9.4] * _n,
+        "close": [9.5] * _n,
+        "volume": [100.0] * _n,
+        "amount": [9.5 * 100.0 * 100] * _n,
     })
     for c5 in (10.6, 9.6):
         panel = _ma5_panel(c5)

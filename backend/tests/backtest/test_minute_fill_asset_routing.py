@@ -45,17 +45,23 @@ class _MinuteRepo:
         if asset_type != "etf":
             return pl.DataFrame()
         day = START + timedelta(days=1)
+        # 完整性护栏要求覆盖全交易时段；本测试只验证资产路由，夹具补足 bar 数，
+        # 交替 10.4/10.6 使 VWAP 仍为 10.5。
+        times = ([datetime.combine(day, datetime.min.time()) + timedelta(hours=9, minutes=30, seconds=i * 60)
+                  for i in range(120)]
+                 + [datetime.combine(day, datetime.min.time()) + timedelta(hours=13, minutes=0, seconds=i * 60)
+                    for i in range(120)])
+        prices = [10.4 if i % 2 == 0 else 10.6 for i in range(len(times))]
         return pl.DataFrame({
-            "symbol": [symbols[0], symbols[0]],
-            "datetime": [datetime.combine(day, datetime.min.time()).replace(hour=9, minute=31),
-                         datetime.combine(day, datetime.min.time()).replace(hour=9, minute=32)],
-            "open": [10.4, 10.6],
-            "high": [10.5, 10.7],
-            "low": [10.3, 10.5],
-            "close": [10.4, 10.6],
-            "volume": [100.0, 100.0],
+            "symbol": [symbols[0]] * len(times),
+            "datetime": times,
+            "open": prices,
+            "high": [p + 0.1 for p in prices],
+            "low": [p - 0.1 for p in prices],
+            "close": prices,
+            "volume": [100.0] * len(times),
             # 契约口径: amount(元) = 价 x volume(手) x 100 股 (#387)
-            "amount": [10.4 * 100.0 * 100, 10.6 * 100.0 * 100],
+            "amount": [p * 100.0 * 100 for p in prices],
         })
 
 

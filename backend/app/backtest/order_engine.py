@@ -610,9 +610,10 @@ class OrderEngine:
         model = self.config.slippage_model
         if model is not None:
             price = float(model.compute(base_price, quantity, order.side, bar))
-            # 成交量参与：仅对 MarketImpact 按 sqrt(participation) 缩放（简化语义）
-            if model is MarketImpactSlippage and self._participation != 1.0:
-                price = price * math.sqrt(self._participation)
+            # 成交量参与：只缩放「滑点项」，不能把含本金的成交价整体打折。
+            if isinstance(model, MarketImpactSlippage) and self._participation != 1.0:
+                slippage = price - base_price
+                price = base_price + slippage * math.sqrt(self._participation)
         else:
             price = base_price
         return price
@@ -636,8 +637,26 @@ class OrderEngine:
         slippage = price - base_price
         commission = float(fee)
 
-        # 更新持仓/现金/盈亏
+        # 成交前校验（fail-closed）：约束不满足时不得先改账本再抛错，
+        # 否则 run() 把订单记为 rejected 后 cash/持仓已被污染。
         pos = self.positions.get(order.instrument)
+        if self.config.max_positions is not None:
+            if self.config.max_positions < 0:
+                raise ValueError("max_positions must be >= 0")
+            if side == OrderSide.BUY and pos is not None:
+                # 每标的持仓数量预算：只看成交后的持仓，不能把本次 qty 再加一遍。
+                if pos["qty"] + qty > self.config.max_positions:
+                    raise ValueError(
+                        f"max_positions exceeded for {order.instrument}: "
+                        f"{pos['qty']} + {qty} > {self.config.max_positions}"
+                    )
+        if side == OrderSide.BUY and notional + commission > self.cash + 1e-9:
+            raise ValueError(
+                f"insufficient cash for {order.instrument}: "
+                f"need {notional + commission:.4f}, have {self.cash:.4f}"
+            )
+
+        # 更新持仓/现金/盈亏（校验已通过）
         if side == OrderSide.BUY:
             if pos is None:
                 pos = {"qty": 0.0, "avg_price": 0.0}
@@ -684,16 +703,6 @@ class OrderEngine:
                     }
                 )
             self.cash += notional - commission
-
-        # 校验 max_positions（每标的持仓数量预算）
-        if self.config.max_positions is not None and self.config.max_positions < 0:
-            raise ValueError("max_positions must be >= 0")
-        if self.config.max_positions is not None and pos is not None:
-            if pos["qty"] > 0 and pos["qty"] + qty > self.config.max_positions:
-                raise ValueError(
-                    f"max_positions exceeded for {order.instrument}: "
-                    f"{pos['qty']} + {qty} > {self.config.max_positions}"
-                )
 
         # 更新订单状态与成交明细（remaining_qty 为本次成交后的剩余量）
         order.filled_qty = order.filled_qty + qty

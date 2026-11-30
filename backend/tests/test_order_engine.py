@@ -453,6 +453,58 @@ def test_engine_positive_cash_guard_for_sell_after_buy():
     assert res.fills[-1].quantity == pytest.approx(5.0)
 
 
+# ── 成交记账边界回归（blotter 三处 bug）───────────────────────────────
+
+
+def test_compute_price_participation_scales_slippage_only():
+    """参与度缩放只作用于滑点项，不得把含本金的成交价整体打折。
+
+    原实现 price = model.compute(...) * sqrt(participation)，participation=0.25
+    时价格直接 ×0.5（10.005 → 5.0），本金被腰斩。
+    """
+    model = MarketImpactSlippage()
+    full_price = build_order_engine(slippage_model=model)._compute_price(
+        Order("A", OrderSide.BUY, 10, OrderType.MARKET), 10.0, 10.0, _bar()
+    )
+    scaled = build_order_engine(
+        slippage_model=model, max_volume_participation=0.25
+    )._compute_price(Order("A", OrderSide.BUY, 10, OrderType.MARKET), 10.0, 10.0, _bar())
+    # 只缩放滑点项：本金不变、滑点为原来的 sqrt(0.25)=0.5 倍
+    assert scaled == pytest.approx(10.0 + (full_price - 10.0) * 0.5)
+    assert scaled > 10.0  # 不得把含本金的价格打折到 10 以下
+
+
+def test_max_positions_does_not_double_count_and_preserves_ledger():
+    """持仓上限只按成交后持仓判定一次；被拒时账本不得已被污染。
+
+    原实现先把 qty 加进 pos、扣掉现金，再判 `pos.qty + qty > max`，
+    导致 max=100 时买入 60 股被误判为 120；且抛错后 cash/持仓已变更。
+    """
+    engine = build_order_engine(max_positions=100)
+    engine.add_order(Order("A", OrderSide.BUY, 60, OrderType.MARKET))
+    res = engine.run([_bar(open=10.0)])
+    assert not res.rejected
+    assert res.positions["A"]["qty"] == pytest.approx(60.0)
+
+    # 超限订单: 60 已持仓 + 50 > 100，应拒绝且账本不变
+    cash_before, qty_before = engine.cash, engine.positions["A"]["qty"]
+    engine.add_order(Order("A", OrderSide.BUY, 50, OrderType.MARKET))
+    res2 = engine.run([_bar(open=10.0)])
+    assert res2.rejected
+    assert engine.cash == pytest.approx(cash_before)
+    assert engine.positions["A"]["qty"] == pytest.approx(qty_before)
+
+
+def test_buy_rejected_when_cash_insufficient():
+    """现金不足的买单应拒绝，不得留下负现金。"""
+    engine = build_order_engine()
+    # 1000 股 × 10 元 = 10000，超过默认初始现金（用更大数量确保不足）
+    engine.add_order(Order("A", OrderSide.BUY, 1_000_000, OrderType.MARKET))
+    res = engine.run([_bar(open=10.0)])
+    assert res.rejected
+    assert engine.cash >= 0
+
+
 # ── 枚举 / 协议类型一致性（防拼写与口径漂移）───────────────────────────
 
 

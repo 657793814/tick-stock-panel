@@ -132,7 +132,8 @@ class MatcherConfig:
     stamp_tax_pct: float | None = None
     # 市场 (cn|hk|us)。显式给定后, 印花税按 app.markets.stamp_tax_for 市场口径覆盖
     # 策略配置的 stamp_tax_pct (港美股无涨跌停/单独维表, 印花税规则随市场走)。
-    # 不传时行为与现有一致 (A 股默认单边 0.0005 或策略自定义值)。
+    # 不传时行为与现有一致 (印花税默认 0, 即向后兼容的「无印花税」口径;
+    # 需要计费时显式传 stamp_tax_pct, A 股卖出单边可参照 markets.py 的 0.0005)。
     market: str | None = None
     slippage_bps: float = 5.0
     stop_loss_pct: float | None = None
@@ -189,8 +190,9 @@ class MatcherConfig:
         return self._commission_pct() + self._buy_stamp_tax_pct() + self.slippage_bps / 10000.0
 
     def sell_cost_pct(self) -> float:
-        # 卖出腿: 佣金 + 印花税 + 滑点。印花税未设时 0 (向后兼容)。
-        # 显式市场时按市场印花税口径计入。
+        # 卖出腿: 佣金 + 印花税 + 滑点。印花税未设时 0 (向后兼容, 与挖掘/模拟盘
+        # 默认 0.0005 不同 —— 跨模块对比时须显式传 stamp_tax_pct 对齐口径)。
+        # 显式市场且为港/美时按市场印花税口径计入。
         stamp = self._stamp_tax_pct(self.market)
         return self._commission_pct() + stamp + self.slippage_bps / 10000.0
 
@@ -1975,6 +1977,15 @@ class BacktestEngine:
             for sub in df.partition_by(["symbol", "_d_str"], as_dict=False):
                 if sub.is_empty():
                     continue
+                # 完整性护栏: 分钟精确成交要求当日 K 线覆盖完整交易时段。
+                # 零星 bar 或只覆盖半个交易日用 VWAP/穿越价会算出失真的「精确」价；
+                # 这类数据直接跳过 → 下游降级到日 K 口径（§5.3 纪律）。
+                if not BacktestEngine._minute_day_is_complete(sub):
+                    logger.debug(
+                        "minute fill skipped incomplete day: %s %s (%d bars)",
+                        sub["symbol"][0], sub["_d_str"][0], len(sub),
+                    )
+                    continue
                 sym = sub["symbol"][0]
                 d_str = sub["_d_str"][0]
                 cols = [c for c in numeric_cols if c in sub.columns]
@@ -1982,6 +1993,31 @@ class BacktestEngine:
                     [pl.col(c).cast(pl.Float64) for c in cols]
                 ).to_numpy()
         return cache
+
+    # 完整交易日的最低分钟 bar 数: A 股全天 240 根, 留少量容差 (如个别缺失分钟)。
+    _MIN_MINUTE_BARS_PER_DAY = 200
+    # 首末 bar 距各自时段开盘/收盘的最大偏差 (分钟): 防「只有早盘」或「只有尾盘」。
+    _MINUTE_SESSION_EDGE_TOLERANCE = 10
+
+    @classmethod
+    def _minute_day_is_complete(cls, sub: pl.DataFrame) -> bool:
+        """判断某标的某日的分钟K是否覆盖完整交易时段。
+
+        双重条件：① bar 数接近全天（240 根留容差）；② 首根不晚于 09:40、
+        末根不早于 14:50，即早盘与尾盘都在。任一不满足即视为残缺。
+        """
+        if len(sub) < cls._MIN_MINUTE_BARS_PER_DAY:
+            return False
+        if "datetime" not in sub.columns:
+            return False
+        times = sub["datetime"]
+        first = times.min()
+        last = times.max()
+        if first is None or last is None:
+            return False
+        tol = cls._MINUTE_SESSION_EDGE_TOLERANCE
+        return first.hour * 60 + first.minute <= 9 * 60 + 30 + tol and \
+            last.hour * 60 + last.minute >= 14 * 60 + 60 - tol
 
     def simulate_portfolio(
         self,

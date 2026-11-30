@@ -448,19 +448,27 @@ def _minute_trigger_panel() -> tuple[pl.DataFrame, pl.Series, pl.Series]:
 
 def test_minute_signal_exit_fills_at_next_minute_open():
     panel, entries, exits = _minute_trigger_panel()
+    # 完整性护栏要求当日覆盖全交易时段；关键的三根 bar 放在开盘处保持不变，
+    # 其余用中性数据补足到 240 根（尾盘平值不影响穿越判定）。
+    key_times = [datetime(2024, 1, 3, 9, h, m) for h, m in [(0, 31), (0, 32), (0, 33)]]
+    times = ([datetime(2024, 1, 3, 9, 30) + timedelta(minutes=i) for i in range(120)]
+             + [datetime(2024, 1, 3, 13, 0) + timedelta(minutes=i) for i in range(120)])
+    symbols = ["A"] * len(times)
+    opens, highs, lows, closes = [10.2] * len(times), [10.3] * len(times), [10.1] * len(times), [10.2] * len(times)
+    for idx, t in enumerate(key_times):
+        times[idx] = t
+    opens[0], highs[0], lows[0], closes[0] = 10.2, 10.3, 10.1, 10.2
+    opens[1], highs[1], lows[1], closes[1] = 10.1, 10.2, 9.8, 9.9
+    opens[2], highs[2], lows[2], closes[2] = 9.7, 9.8, 9.6, 9.7
     minute = pl.DataFrame({
-        "symbol": ["A", "A", "A"],
-        "datetime": [
-            datetime(2024, 1, 3, 9, 31),
-            datetime(2024, 1, 3, 9, 32),
-            datetime(2024, 1, 3, 9, 33),
-        ],
-        "open": [10.2, 10.1, 9.7],
-        "high": [10.3, 10.2, 9.8],
-        "low": [10.1, 9.8, 9.6],
-        "close": [10.2, 9.9, 9.7],
-        "volume": [100.0, 100.0, 100.0],
-        "amount": [1020.0, 990.0, 970.0],
+        "symbol": symbols,
+        "datetime": times,
+        "open": opens,
+        "high": highs,
+        "low": lows,
+        "close": closes,
+        "volume": [100.0] * len(times),
+        "amount": [c * 100.0 for c in closes],
     })
 
     result = BacktestEngine(repo=_MinuteRepo(minute)).simulate_portfolio(

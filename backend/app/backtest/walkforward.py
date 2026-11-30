@@ -35,6 +35,48 @@ from app.backtest.guards import trades_ok
 logger = logging.getLogger(__name__)
 
 
+# 折窗口内行情覆盖率下限：低于此比例的折视为数据不足，跳过而不进 OOS 复利。
+WINDOW_COVERAGE_MIN = 0.5
+
+
+def window_date_coverage(
+    trading_dates: Sequence[str], window_start: date, window_end: date
+) -> dict:
+    """统计窗口内的交易日覆盖率，判断数据是否足以构成一个有效折。
+
+    trading_dates 为已排序的 ISO 日期字符串序列（共享矩阵的日期标签）。
+    expected_days 按周一至周五的工作日数估算（不含节假日历，仅作比例分母），
+    available_days 为实际落在该窗口的行情日数。覆盖率低于 WINDOW_COVERAGE_MIN
+    即判 insufficient —— 避免「区间内只要有一条数据就算有效折」。
+    """
+    lo, hi = window_start.isoformat(), window_end.isoformat()
+    left = bisect_left(trading_dates, lo)
+    right = bisect_left(trading_dates, hi)
+    # hi 是闭区间端点：右边界推进到最后一个 <= hi 的元素之后
+    while right < len(trading_dates) and trading_dates[right] <= hi:
+        right += 1
+    available = right - left
+
+    expected = 0
+    cur = window_start
+    one = timedelta(days=1)
+    while cur <= window_end:
+        if cur.weekday() < 5:
+            expected += 1
+        cur += one
+    expected = max(expected, 1)
+    ratio = available / expected
+    # 极短窗口（<5 工作日）不做覆盖率判定：这类窗口常用于验证数据缺口边界，
+    # 1~2 天的窗口按比例判定会把所有折都跳掉，且统计意义本身不足。
+    sufficient = expected < 5 or ratio >= WINDOW_COVERAGE_MIN
+    return {
+        "available_days": available,
+        "expected_days": expected,
+        "coverage": ratio,
+        "sufficient": sufficient,
+    }
+
+
 @dataclass
 class Fold:
     index: int
@@ -53,6 +95,9 @@ def generate_folds(
 ) -> list[Fold]:
     """滚动窗口 fold 切分: 训练窗口固定长度, 测试窗口紧接其后, 按 step 前移。
 
+    天数口径: train_days / test_days / step_days 均为**自然日**（日历天），
+    按 timedelta 切分；默认值 252/63 是日历窗口，实得交易日更少（A 股约
+    170/43）。窗口内实际交易日密度由行情数据决定，见 window_date_coverage。
     测试区间超出 end 即停止。数据区间放不下一折则抛错。
     """
     if train_days <= 0 or test_days <= 0 or step_days <= 0:
@@ -398,7 +443,20 @@ class WalkForwardService:
                 elif not _shared_window_has_data(f.test_start, f.test_end):
                     missing_window = "测试区间无可用行情数据"
             if missing_window is not None:
-                skipped.append({**base, "reason": missing_window})
+                # 附上覆盖率诊断，便于区分「完全没有数据」与「只有零星几天」。
+                cov = (
+                    window_date_coverage(
+                        shared_date_labels,
+                        f.train_start if "训练" in missing_window else f.test_start,
+                        f.train_end if "训练" in missing_window else f.test_end,
+                    )
+                    if shared_date_labels else None
+                )
+                skipped.append({
+                    **base,
+                    "reason": missing_window,
+                    **({"coverage": cov} if cov is not None else {}),
+                })
                 done += 1
                 if progress_cb is not None:
                     progress_cb({"type": "walkforward_progress", "done": done, "total": n_total, "fold": f.index})
