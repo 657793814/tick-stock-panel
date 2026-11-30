@@ -349,7 +349,7 @@ timeseries 模式的表 (如人气排行) 默认只能从开启拉取之日起�
 - `sort=字段` / `sort=字段:desc` 排序; `offset`+`limit` 分页 (响应含 `total` 总数);
 - `columns=a,b` 字段裁剪; 响应自带 `fields` schema 与当前数据日期。
 
-配套枚举端点 `GET /api/ext-data/{id}/values?field=X`: 字段去重取值 + 出现次数 (降序), 日期语义与 `/rows` 相同 —— 二开方先取候选值做筛选下拉, 再带 `filter` 查明细。
+配套枚举端点 `GET /api/ext-data/{id}/values?field=X`: 字段去重取值 + 出现次数 (降序), 日期语义与 `/rows` 相同 —— 接入方先取候选值做筛选下拉, 再带 `filter` 查明细。
 
 上传/回补/删除等写端点属于管理操作, 不对外; 读端点即数据出口。
 

@@ -1,7 +1,7 @@
 <div align="center">
 <a id="top"></a>
 
-# <picture><source media="(prefers-color-scheme: dark)" srcset="brand/logo-dark-title.svg"><img src="brand/logo-title.svg" width="30" alt="TSP Logo"></picture> TSP · 多市场智能量化工作台（fork 二开版）
+# <picture><source media="(prefers-color-scheme: dark)" srcset="brand/logo-dark-title.svg"><img src="brand/logo-title.svg" width="30" alt="TSP Logo"></picture> TSP · 多市场智能量化工作台
 
 <br/>
 
@@ -15,7 +15,7 @@
 [![Test: Backend + Frontend](https://github.com/657793814/tick-stock-panel/actions/workflows/ci.yml/badge.svg)](https://github.com/657793814/tick-stock-panel/actions/workflows/ci.yml)
 [![GitHub stars](https://img.shields.io/github/stars/657793814/tick-stock-panel?style=social)](https://github.com/657793814/tick-stock-panel/stargazers)
 
-**自托管 · 零运维 · 核心能力全部开放成接口的 A 股 / 港股 / 美股量化工作台（fork 二开版）**
+**自托管 · 零运维 · 核心能力全部开放成接口的 A 股 / 港股 / 美股量化工作台**
 
 `策略` · `回测` · `监控` · `因子挖掘` · `趋势研判` · `智能选股` · `AI 助手` · `多市场` · `Polars` · `React`
 
@@ -28,22 +28,22 @@
 <td align="center"><big><b>1 容器</b></big><br/><sub>零外部数据库</sub></td></tr>
 </table>
 
-**[✨ 核心功能](#-核心功能)** · **[📸 界面预览](#-界面预览)** · **[🏛️ 架构](#%EF%B8%8F-架构)** · **[⚡ 性能](#-性能)** · **[🌐 开放能力](#-开放能力open-api--mcp)** · **[🚀 快速开始](#-快速开始)** · **[📚 完整文档](#-完整文档)** · **[💬 联系我](#-支持与交流)**
+**[🧭 在原基础上新增的能力](#-在原基础上新增的能力)** · **[✨ 核心功能](#-核心功能)** · **[📸 界面预览](#-界面预览)** · **[🏛️ 架构](#%EF%B8%8F-架构)** · **[⚡ 性能](#-性能)** · **[🌐 开放能力](#-开放能力open-api--mcp)** · **[🚀 快速开始](#-快速开始)** · **[📚 完整文档](#-完整文档)** · **[💬 联系我](#-支持与交流)**
 
 </div>
 
 ---
 
-> 🍴 本仓库是 [Tick Stock Panel](https://github.com/shy3130/tick-stock-panel) 的二开分支，由 [657793814](https://github.com/657793814) 维护；完整保留上游 MIT 许可与署名，详见 [LICENSE](./LICENSE) 与下方 License 说明。
+> 🧩 本仓库基于开源项目 [Tick Stock Panel](https://github.com/shy3130/tick-stock-panel) 的数据管道与策略内核继续演进，由 [657793814](https://github.com/657793814) 维护；原始 MIT 许可与署名完整保留，详见 [LICENSE](./LICENSE) 与下方 License 说明。
 >
-> 二开范围以 [架构 · 多市场扩展](#多市场扩展--港美股能力复刻) 和 [二次开发与升级基线](./docs/secondary-development.md#0-本仓库二开基线) 为准；上游官网、赞助与社区入口不属于本 fork 的服务。
+> 在原有 A 股能力之上，这里补齐了多市场、趋势研判与智能选股、研究与参考数据、新闻资讯、持仓提醒等一整层能力，界面与工程链路也重做了一遍 —— 增量清单见 [在原基础上新增的能力](#-在原基础上新增的能力)，实现细节与升级复核见 [架构 · 多市场扩展](#多市场扩展--港美股独立口径) 与 [演进与升级基线](./docs/secondary-development.md#0-本仓库演进基线)。
 
 ---
 
 > [!IMPORTANT]
 > ⚠️ 本项目谨作为本地量化提供解决思路与方案，**不作为投资软件或者看盘软件**。**明确不做**：不对标同花顺 / 通达信，不内置「AI 荐股 / 涨停预测」。数据源已插件化，可任意接入第三方数据源。仅供学习研究使用。
 
-📮 本 fork 的问题与二开交流：邮件 **657793814@qq.com**，或扫码添加微信「咚咚锵」（见[支持与交流](#-支持与交流)）· 觉得有用请点个 ⭐ Star
+📮 问题反馈与使用交流：邮件 **657793814@qq.com**，或扫码添加微信「咚咚锵」（见[支持与交流](#-支持与交流)）· 觉得有用请点个 ⭐ Star
 
 ---
 
@@ -62,6 +62,28 @@
 | 想查个数据要在几个页面之间来回点             | **AI 对话助手**:一句话问出全站数据,取数过程逐条可见、可展开核对;还能经确认卡放行生成信号、跑回测、补数据 |
 | 想基于面板数据做自己的工具/机器人,只能爬页面 | **开放接口 + MCP**:Token 六档权限、75 端点契约化、SSE 事件流,AI 客户端即插即用                           |
 | 付费终端贵、云端平台数据出不了本地           | **自托管**:Docker 单容器,数据全部落在本地 Parquet,零运维                                                 |
+
+<a id="increments"></a>
+<a id="-在原基础上新增的能力"></a>
+
+## 🧭 在原基础上新增的能力
+
+原有版本解决的是「A 股数据 → 指标 → 策略 → 回测 → 监控」这条主链路。这里在不动主链路的前提下，把**研判、选股、多市场、研究数据、资讯与提醒**这几块补齐，并重做了界面与工程链路。
+
+| 方向 | 在原基础上新增了什么 |
+| :--- | :--- |
+| **🌏 多市场** | A 股 / 港股 / 美股按 `market` 参数隔离，顶部一键切换；港美股各有独立指数池、强度梯队与市场环境口径，A 股路径、返回值与数据目录保持原样 |
+| **📉 趋势研判** | 七因子合成 −100~100 趋势分并映射五档状态，配历史同状态 5 / 10 / 20 日概率分布与 AI 解读；样本不足 20 次直接标为不可用，不用先验值填坑 |
+| **🎯 智能选股** | 全市场 enriched 快照打分，输出稳健 / 进攻 / 观察三组榜单，每条带推荐理由与风险标签；ST、退市、次新、低流动性、连板高位先剔除再排序 |
+| **🔎 研究与参考数据** | 研报 / 涨停池 / 事件驱动 / 宏观日历只读查询；申万行业变迁、估值历史、ST 名单、上市退市状态落盘成四个点时因子组（T+1 生效），可直接进策略与回测 |
+| **💰 东方财富** | 龙虎榜与融资融券日频数据免 token 拉取，因子化后进策略、回测与监控 |
+| **📰 新闻资讯** | 资讯 / 快讯 / 公告 / 热门专题 / 异动解读 / 个股分时六区块，按区块独立降级，单块失败不影响整页 |
+| **⏰ 持仓提醒** | 按买入批次记录成本，自动生成止盈止损与到期监控规则，复用既有监控引擎推送 |
+| **🧠 AI 助手与开放接口** | 一句话问全站数据、工具足迹逐条可核对；75 端点契约 + MCP 12 工具 + SSE 事件流，写操作走确认卡 |
+| **🎨 界面与工作区** | 25 个页面全面重做，扩展页单文件化（删目录即卸载）、页面插件免重建上传、菜单设置按内置 / 自定义 / 扩展分类管理 |
+| **🛠️ 工程链路** | 6000+ 用例、ruff 增量门禁、CI 路径过滤与分级触发、仓库洁净检查（构建与测试产物不入库） |
+
+> 新增能力一律做成**可插拔增量**：既有接口签名、A 股主链路与数据文件格式不动，升级时按 [演进与升级基线](./docs/secondary-development.md#0-本仓库演进基线) 复核 `market` 透传与隔离行为即可。
 
 <a id="features"></a>
 <a id="-核心功能"></a>
@@ -113,7 +135,7 @@
 | **📚 参考数据** | 申万行业变迁 · 估值历史 · ST 名单 · 上市退市状态, 落盘后作为点时因子进回测 |
 | **💰 东方财富** | 龙虎榜 · 融资融券日频数据, 免 token 拉取, 因子化后进策略与回测 |
 | **🧰 数据扩展** | 插件化数据源, 扩展字段成页, 两级拉取 / 分页 / 历史回补 / 多盘快照 |
-| **🌏 多市场（二开）** | A 股 / 港股 / 美股按 `market` 参数隔离, 顶部一键切换; 港美股指数、强度梯队与市场环境独立口径 |
+| **🌏 多市场** | A 股 / 港股 / 美股按 `market` 参数隔离, 顶部一键切换; 港美股指数、强度梯队与市场环境独立口径 |
 
 ### 开放能力与工作区扩展
 
@@ -211,9 +233,9 @@
 
 设置 → 菜单设置里每个页面带 `核心 / 扩展` 架构徽标与 `内置 / 自定义 / 扩展` 类型徽标;17 个官方页面(概念/行业板块、个股分析、财务概况、研究数据、参考数据、新闻、智能选股、趋势研判、监控中心、异动监控、持仓提醒、模拟盘、信号库、复盘、连板梯队、东方财富)已全部落地为 `frontend/src/custom/<ns>/extension.tsx` **单文件扩展** —— 删除目录即卸载、复制目录即导入;例如监控中心页面可换,规则引擎与推送管道属核心照常运行。新装默认隐藏这些扩展页面(菜单设置一键开启),老用户升级自动保持原菜单位置与排序。免宿主重建的运行时分发走**页面插件**(设置 → 页面插件,契约见 [docs/page-sdk.md](./docs/page-sdk.md))。详见 [docs/open-platform-plan.md](./docs/open-platform-plan.md)。
 
-### 多市场扩展 · 港美股能力复刻
+### 多市场扩展 · 港美股独立口径
 
-> 依据同 workspace 的 `tickflow-stock-panel`（多市场 fork: A 股 / 港股 / 美股）功能实现，把其**港股、美股能力**原样复刻到本仓库，作为多市场扩展。**A 股（`cn`）路径、返回、存储目录名、行为一律不变**；新增能力全部以 `market` 参数（默认 `cn`）隔离，缓存按市场分离。
+> 在多市场注册表之上接入**港股、美股**，与 A 股并列为三个市场：指数池、日 K 同步、市场环境、强度梯队、AI 复盘各有独立口径。**A 股（`cn`）路径、返回、存储目录名、行为一律不变**；新增能力全部以 `market` 参数（默认 `cn`）隔离，缓存按市场分离。
 
 | 能力 | 实现 | 关键接口 / 存储 |
 | :--- | :--- | :--- |
@@ -240,7 +262,7 @@
 - **页面层**：看板、策略、回测、自选、市场环境、指数、数据页及复盘/分析类扩展页已读取 `useMarket` 并传 `market`；未接入的页面仍按 A 股（`cn`）口径展示。
 - **接口层**：`overview` / `screener` / `regime` / `kline` / `abnormal` / `watchlist` / `stock_analysis` 等接口已接受 `market` 查询参数；其他接口保持上游 A 股默认行为。
 - **能力边界**：港美股不支持涨停/连板类策略、分时与板块/概念行业数据；美股指数历史仅以 `snapshot:true` 标记快照。A 股路径、返回与存储目录名保持不变。
-- **升级复核**：本章节为 fork 增量，合并上游后按 [二次开发与升级基线](./docs/secondary-development.md#0-本仓库二开基线) 重新核对 `market` 透传与市场隔离行为。
+- **升级复核**：本章节为增量能力，合并上游后按 [演进与升级基线](./docs/secondary-development.md#0-本仓库演进基线) 重新核对 `market` 透传与市场隔离行为。
 
 > 本章节由多市场扩展复刻工作沉淀，随后续集成推进更新。
 
@@ -300,7 +322,7 @@
 | 数据写闭环   | 外部写入复用管理端同一校验/落盘路径 | `write:ext` 只写行数据,表结构锁死管理面    |
 | 事件推送     | 告警落盘即广播,**亚秒级**到 SSE 流  | 进程内事件总线(丢旧保新)+ 一次性票据订阅   |
 | MCP 工具调用 | 12 工具按 scope 联动暴露            | 薄桥零业务逻辑,权限裁决复用网关            |
-| 质量保障     | **6000+ 测试用例** · CI 状态以本 fork Actions 为准 | GitHub Actions CI(后端全量 + 前端单测/构建)     |
+| 质量保障     | **6000+ 测试用例** · CI 状态以本仓库 Actions 为准 | GitHub Actions CI(后端全量 + 前端单测/构建)     |
 
 ---
 
@@ -311,8 +333,8 @@
 
 面板的核心能力不只长在页面上 —— **全部开放成受控接口**,外部程序与 AI 客户端平等消费:
 
-> 🌐 **上游开放平台门户**：[tsp.shy313.com](https://tsp.shy313.com/)（非本 fork 的服务）
-> 本 fork 的开放接口随本地部署提供: **设置 → 开放接口** 创建 Token, [examples/open-api](./examples/open-api/README.md) 可直接运行。
+> 🌐 **上游开放平台门户**：[tsp.shy313.com](https://tsp.shy313.com/)（上游服务，与本仓库部署无关）
+> 本仓库的开放接口随本地部署提供: **设置 → 开放接口** 创建 Token, [examples/open-api](./examples/open-api/README.md) 可直接运行。
 
 <table>
   <tr>
@@ -408,7 +430,7 @@ cp .env.example .env            # compose 的 env_file 要求 .env 存在
 docker compose up --build -d
 ```
 
-**打开 <http://localhost:3018> 即可使用** · 本地构建以当前仓库源码为准，包含本 fork 的多市场 / UI 改动；数据落在仓库根目录的 `./data`。
+**打开 <http://localhost:3018> 即可使用** · 本地构建以当前仓库源码为准，包含本仓库的多市场与界面能力；数据落在仓库根目录的 `./data`。
 
 > ⚠️ `docker-compose.yml` 会把宿主机 `./frontend/dist` 挂载到容器 `/app/static`。如果你改过前端源码，先执行 `pnpm --dir frontend install && pnpm --dir frontend build` 重建 dist 再启动，否则 3018 仍显示旧界面。后端 `.py` 改动只需 `docker compose restart`。
 
@@ -420,9 +442,9 @@ docker compose up --build -d
 
 | 方式                                  | 适合谁                      | 前置要求                                                                             |
 | :------------------------------------ | :-------------------------- | :----------------------------------------------------------------------------------- |
-| **[A · Compose 本地构建](#install-compose)**(即上方命令) | ⭐ 推荐:跑本 fork 的二开代码 | Docker |
+| **[A · Compose 本地构建](#install-compose)**(即上方命令) | ⭐ 推荐:跑当前源码的完整能力 | Docker |
 | **[B · 本机 AI 代部署](#install-ai)** | 完全不想碰命令行 | 任一本机 AI 编程助手 |
-| **[C · Dev 模式](#install-dev)** | 二次开发 | Python ≥ 3.11 · Node ≥ 20 · [uv](https://docs.astral.sh/uv/) · pnpm(`npm i -g pnpm`) |
+| **[C · Dev 模式](#install-dev)** | 想改代码 / 深度定制 | Python ≥ 3.11 · Node ≥ 20 · [uv](https://docs.astral.sh/uv/) · pnpm(`npm i -g pnpm`) |
 | **[D · 桌面客户端](#install-desktop)** | 想要原生桌面窗口、免装环境 | Windows 10+ / macOS(Apple Silicon) |
 
 <a id="install-compose"></a>
@@ -435,7 +457,7 @@ docker compose up --build -d
 # 打开 http://localhost:3018
 ```
 
-> 不要用 `docker run ... ghcr.io/shy3130/tick-stock-panel:latest` 或 `ghcr.io/657793814/tick-stock-panel:latest` 作为本 fork 的部署入口：前者不含二开，后者不保证包含当前源码的改动。GHCR 镜像只作为可选试跑，且**只在打 `v*` tag 发版时构建**，日常提交不会刷新，入口见 [docs/deployment.md](./docs/deployment.md)。
+> 不要用 `docker run ... ghcr.io/shy3130/tick-stock-panel:latest` 或 `ghcr.io/657793814/tick-stock-panel:latest` 作为本仓库的部署入口：前者不含本仓库新增的能力，后者不保证包含当前源码的改动。GHCR 镜像只作为可选试跑，且**只在打 `v*` tag 发版时构建**，日常提交不会刷新，入口见 [docs/deployment.md](./docs/deployment.md)。
 
 <details>
 <summary><b>🐳 Codex CLI 挂载、版本覆盖与插件开关(点开查看)</b></summary>
@@ -467,8 +489,8 @@ CODEX_CLI_VERSION=0.144.3 docker compose up --build
 装一个本机 AI 编程助手(Trae / Codex / OpenCode / ZCode / WorkBuddy 等,任选其一),新建一个空文件夹用助手打开,把下面这段话原样发给它:
 
 ```text
-帮我部署二开项目 https://github.com/657793814/tick-stock-panel 到本机:
-克隆到当前文件夹;先 cp .env.example .env;有 Docker 就执行 docker compose up --build -d 本地构建(确保包含 fork 的二开改动);不要用 GHCR 现成镜像代替本地构建;
+帮我部署项目 https://github.com/657793814/tick-stock-panel 到本机:
+克隆到当前文件夹;先 cp .env.example .env;有 Docker 就执行 docker compose up --build -d 本地构建(确保包含仓库最新改动);不要用 GHCR 现成镜像代替本地构建;
 缺少的依赖(Docker / Python / Node)帮我一起装好;
 最后告诉我浏览器打开哪个地址、需要填哪些 Key。
 ```
@@ -503,9 +525,9 @@ Windows 启动器的可用参数:
 
 ### 方式 D:桌面客户端(Windows / macOS)
 
-从本 fork 的 [Releases](https://github.com/657793814/tick-stock-panel/releases) 下载对应安装包:Windows 双击 `TSP-Setup-x64-*.exe` 按向导安装即可;macOS 下载 `TSP-macos-arm64-*.dmg`。
+从本仓库的 [Releases](https://github.com/657793814/tick-stock-panel/releases) 下载对应安装包:Windows 双击 `TSP-Setup-x64-*.exe` 按向导安装即可;macOS 下载 `TSP-macos-arm64-*.dmg`。
 
-> 若本 fork 尚未发布安装包,请改用方式 A / C 从源码构建；上游 [Releases](https://github.com/shy3130/tick-stock-panel/releases/latest) 的安装包不含本 fork 的二开改动。
+> 若本仓库尚未发布安装包,请改用方式 A / C 从源码构建；上游 [Releases](https://github.com/shy3130/tick-stock-panel/releases/latest) 的安装包不含本仓库的新增改动。
 
 <details>
 <summary><b>🍎 macOS 安装注意事项(点开查看)</b></summary>
@@ -605,7 +627,7 @@ PORT=3018                      # 服务端口
 
 ## 🗺️ 路线图
 
-以下保留上游早期阶段与版本规划记录；本 fork 的发布状态请查看 [fork Releases](https://github.com/657793814/tick-stock-panel/releases)，上游发布状态见 [上游 Releases](https://github.com/shy3130/tick-stock-panel/releases)。
+以下保留上游早期阶段与版本规划记录；本仓库的发布状态请查看 [Releases](https://github.com/657793814/tick-stock-panel/releases)，上游发布状态见 [上游 Releases](https://github.com/shy3130/tick-stock-panel/releases)。
 
 > 表内版本行里的端点数是**该版本当时的契约规模**（61 / 65 / 68），当前规模见上文 [开放能力](#-开放能力open-api--mcp)（75 端点）。
 
@@ -621,8 +643,8 @@ PORT=3018                      # 服务端口
 | **v0.3.2 开放能力版** | API Token + 六档 scope 网关 · 61 端点契约(快照+CI 守护) · 扩展数据读写闭环 · SSE 事件流 · MCP 服务器 · 核心/扩展域边界标注         | ✅            |
 | **v0.3.6**            | [TdxQuant](https://help.tdx.com.cn/quant/) 数据源(realtime/五档/日K/复权/分钟) · 11 官方页面单文件扩展化 + 运行时页面插件 · 扩展表两级拉取配方(概念/行业出厂即用) · AI Responses 协议与会话跨设备 · 情绪评分口径可配置 · 财务画像手动拉取 · 策略池叠加分组 · 65 端点契约 | 🚧          |
 | **v0.3.7**            | 模拟盘重构(多账户对比·策略自动执行) · 桌面修复(TdxQuant Key 探测·macOS 数据目录移出 .app 包) · 界面缩放 transform scale 修复 · 策略安全校验加固(GH #475) · 68 端点契约 | 🚧          |
-| **fork 研究能力**     | **趋势研判**(七因子趋势分 + 历史同状态概率, 样本不足即不给) · **智能选股**(稳健/进攻/观察三组 + 硬风险剔除) · **研究数据**(研报/涨停池/事件驱动/宏观日历) · **参考数据**(申万变迁/估值历史/ST/上市退市, 作为点时因子进回测) · **新闻资讯**(资讯/快讯/公告/专题/异动解读) · **东方财富**(龙虎榜/两融因子化) · **持仓提醒** · **信号库** | ✅            |
-| **fork 二开**         | 多市场(A 股 / 港股 / 美股)能力复刻 · UI 大改造 · 策略整合；基线、边界与升级复核见 [二次开发与升级基线](./docs/secondary-development.md#0-本仓库二开基线)                | 🚧 持续集成 |
+| **研究、资讯与提醒**   | **趋势研判**(七因子趋势分 + 历史同状态概率, 样本不足即不给) · **智能选股**(稳健/进攻/观察三组 + 硬风险剔除) · **研究数据**(研报/涨停池/事件驱动/宏观日历) · **参考数据**(申万变迁/估值历史/ST/上市退市, 作为点时因子进回测) · **新闻资讯**(资讯/快讯/公告/专题/异动解读) · **东方财富**(龙虎榜/两融因子化) · **持仓提醒** · **信号库** | ✅            |
+| **多市场与界面改造**   | A 股 / 港股 / 美股按 `market` 隔离 · 全站 UI 重做 · 策略与因子线整合；边界与升级复核见 [演进与升级基线](./docs/secondary-development.md#0-本仓库演进基线)                | ✅ 已落地 |
 
 ---
 
@@ -666,7 +688,7 @@ PORT=3018                      # 服务端口
 | [外部数据源插件安装](./docs/external-data-source-packages.md) | ZIP 安装、Key 配置、版本维护和开发模板 |
 | [第三方数据源整合](./docs/third-party-data-source-integration.md) | 腾讯分K / 东方财富接入方案:接口实测、能力边界、龙虎榜·两融因子化、字段口径、安全边界与升级复核 |
 | [二次开发指南](./docs/secondary-development.md) | 代码二次开发、前端插槽、后端策略接口与 AI 开发模板 |
-| [本仓库二开基线](./docs/secondary-development.md#0-本仓库二开基线) | fork 起点、已做改动、与上游的版本关系及升级复核清单 |
+| [本仓库演进基线](./docs/secondary-development.md#0-本仓库演进基线) | 起点版本、已落地的能力、与上游的版本关系及升级复核清单 |
 | [页面 SDK](./docs/page-sdk.md) | 页面插件开发指南:产物契约、能力桥 ctx、打包与上传、安全边界 |
 
 ---
@@ -679,7 +701,7 @@ PORT=3018                      # 服务端口
 
 <div align="center">
 
-**扫码添加微信「咚咚锵」** · 交流本 fork 的使用问题、二开建议与多市场适配
+**扫码添加微信「咚咚锵」** · 交流使用问题、功能建议与多市场适配
 
 <br/>
 
@@ -707,7 +729,7 @@ PORT=3018                      # 服务端口
 
 [MIT](./LICENSE) © tick-stock-panel contributors
 
-> **分发与二次开发须知**:依据 MIT 协议,分发本软件或其任何部分(包括 fork 后发布、修改再发布、封装为自有产品或服务)时,必须完整保留原始版权声明与许可文本。未经版权所有者书面许可,移除、遮蔽或篡改版权署名、许可声明,或在再分发时隐匿本项目来源,均构成协议违约与著作权侵权,版权所有者保留依法追究责任的权利。
+> **分发与再发布须知**:依据 MIT 协议,分发本软件或其任何部分(包括 fork 后发布、修改再发布、封装为自有产品或服务)时,必须完整保留原始版权声明与许可文本。未经版权所有者书面许可,移除、遮蔽或篡改版权署名、许可声明,或在再分发时隐匿本项目来源,均构成协议违约与著作权侵权,版权所有者保留依法追究责任的权利。
 >
 > 协议全文与第三方组件许可清单亦可见应用内「设置 → 关于 → 开源许可」。
 
@@ -721,13 +743,13 @@ PORT=3018                      # 服务端口
 
 ## 致谢与来源
 
-本 fork 基于上游 [Tick Stock Panel](https://github.com/shy3130/tick-stock-panel) 二次开发，上游已链接并认可 [LINUX DO 社区](https://linux.do)。本 fork 的问题反馈与二开交流请走[支持与交流](#-支持与交流)中的微信二维码。
+本项目基于开源项目 [Tick Stock Panel](https://github.com/shy3130/tick-stock-panel) 持续演进，原始版权与许可完整保留；上游已链接并认可 [LINUX DO 社区](https://linux.do)。问题反馈请走[支持与交流](#-支持与交流)中的微信二维码。
 
 ---
 
 <div align="center">
 
-**⭐ 觉得本 fork 有用?点个 Star 就是最大的支持**
+**⭐ 觉得本项目有用?点个 Star 就是最大的支持**
 
 **[⬆️ 回到顶部](#top)**
 

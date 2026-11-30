@@ -72,7 +72,7 @@ P0–P3 已全部实现并通过验证（后端 98 项因子相关测试 + 全�
                      ↑ 导航顺序：回测 → 因子 → 挖掘 相邻
 ```
 
-- 新增一级路由 `/factors`，导航标签「因子」，插入在回测与挖掘之间（`router.tsx` + `Layout.tsx`，两者为二开文档 §5.2 高冲突热点，diff 必须最小）。
+- 新增一级路由 `/factors`，导航标签「因子」，插入在回测与挖掘之间（`router.tsx` + `Layout.tsx`，两者为扩展开发文档 §5.2 高冲突热点，diff 必须最小）。
 - `/backtest` 瘦身为「策略」「验证」两个 tab。
 - **旧链接兼容**：`/backtest?tab=factor` → `<Navigate to="/factors" replace>`，沿用现有先例——`Backtest.tsx:38-43` 已用同一模式把 `tab=mining` 重定向到 `/mining` 并保留 query 参数。`tab=factor` 的重定向须保留 `run/candidate` 类参数的传递习惯（对齐 mining 先例）。
 

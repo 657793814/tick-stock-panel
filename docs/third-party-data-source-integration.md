@@ -4,7 +4,7 @@
 > "实测"结论来自 2026-11-27/28 真实网络请求,上游接口可能变更;
 > 接入代码位于 `backend/app/plugins/{tencent,eastmoney}/`,
 > 配套测试为 `backend/tests/test_{tencent,eastmoney_factors}.py`。
-> 升级合并上游时需按 [二次开发基线](./secondary-development.md#0-本仓库二开基线) 复核本文件列出的改动点。
+> 升级合并上游时需按 [演进与升级基线](./secondary-development.md#0-本仓库演进基线) 复核本文件列出的改动点。
 
 ## 目录
 

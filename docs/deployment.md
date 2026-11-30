@@ -2,7 +2,7 @@
 
 本项目的几种运行方式，按推荐程度排序。配置项详解见 [configuration.md](./configuration.md)。
 
-> 🍴 本文档对应 [657793814/tick-stock-panel](https://github.com/657793814/tick-stock-panel) fork：克隆/镜像地址均为本 fork。上游 `ghcr.io/shy3130/tick-stock-panel:latest` 与 `shy3130/tick-stock-panel.git` 不含二开改动；本 fork 的部署入口是**方式 A 本地构建**，GHCR 镜像只作可选试跑。升级基线见 [二次开发与升级基线](./secondary-development.md#0-本仓库二开基线)。
+> 🍴 本文档对应 [657793814/tick-stock-panel](https://github.com/657793814/tick-stock-panel) 仓库：克隆/镜像地址均指向这里。上游 `ghcr.io/shy3130/tick-stock-panel:latest` 与 `shy3130/tick-stock-panel.git` 不含本仓库新增的能力；本仓库的部署入口是**方式 A 本地构建**，GHCR 镜像只作可选试跑。升级基线见 [演进与升级基线](./secondary-development.md#0-本仓库演进基线)。
 
 > 📌 前置依赖(仅方式 D 需要):Python ≥ 3.11 · Node ≥ 20 · [`uv`](https://docs.astral.sh/uv/) · `pnpm`（`npm i -g pnpm`）
 
@@ -33,9 +33,9 @@ docker compose up --build -d
 
 ## 方式 B:GHCR 现成镜像(仅发版构建,可选试跑)
 
-本 fork 的镜像由 Actions 按 `github.repository` 发布到 `ghcr.io/657793814/tick-stock-panel`,上游 `ghcr.io/shy3130/tick-stock-panel:latest` 不含二开改动。**镜像只用于快速试跑；部署本 fork 请以方式 A 本地构建为准。**
+本仓库的镜像由 Actions 按 `github.repository` 发布到 `ghcr.io/657793814/tick-stock-panel`,上游 `ghcr.io/shy3130/tick-stock-panel:latest` 不含本仓库新增的能力。**镜像只用于快速试跑；部署请以方式 A 本地构建为准。**
 
-> ⚠️ **镜像只在打 `v*` tag 发版时构建推送**(或到 Actions 页手动触发 `Docker 镜像` workflow),日常提交不再刷新:双架构(amd64/arm64)构建成本高,而本 fork 的部署入口是本地 compose。因此 `:latest` 对应的是最近一次发版 tag,通常落后于 `main`。可用标签:`:<版本>`(如 `:0.3.17`)、`:<主>.<次>`(如 `:0.3`)、`:v<版本>`(旧写法, 兼容)、`latest`;手动触发时另出 `sha-<提交>`。
+> ⚠️ **镜像只在打 `v*` tag 发版时构建推送**(或到 Actions 页手动触发 `Docker 镜像` workflow),日常提交不再刷新:双架构(amd64/arm64)构建成本高,而本仓库的部署入口是本地 compose。因此 `:latest` 对应的是最近一次发版 tag,通常落后于 `main`。可用标签:`:<版本>`(如 `:0.3.17`)、`:<主>.<次>`(如 `:0.3`)、`:v<版本>`(旧写法, 兼容)、`latest`;手动触发时另出 `sha-<提交>`。
 >
 > 注意:用「桌面客户端发布」workflow 发版时, tag 由 `GITHUB_TOKEN` 创建, **不会**触发镜像构建。需要镜像就在发版后到 Actions 手动 Run 一次 `Docker 镜像`(默认单架构, 要 Apple Silicon 版就填 `linux/amd64,linux/arm64`)。
 

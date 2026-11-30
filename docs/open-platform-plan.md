@@ -44,7 +44,7 @@
 | 前端页面/导航/插槽 | `frontend/src/custom/<ns>/extension.tsx` | ✅ 已有（AI 助手即范例） |
 | 后端路由/启动钩子/通知格式化 | `backend/app/custom/<module>.py` | ✅ 已有 |
 | 自定义/AI/叠加策略 | `data/strategies/` 目录 | ✅ 已有 |
-| AI 分析、大盘复盘、概念/行业/个股/财务分析、监控中心/异动/连板/持仓提醒、模拟盘、品牌页等**展示与外围业务页** | 核心数据的消费端; 二开可用扩展页面平行实现替代 UI | 页面可替换; 模拟盘拆分为官方插件的候选（见 §6 V3） |
+| AI 分析、大盘复盘、概念/行业/个股/财务分析、监控中心/异动/连板/持仓提醒、模拟盘、品牌页等**展示与外围业务页** | 核心数据的消费端; 定制方可用扩展页面平行实现替代 UI | 页面可替换; 模拟盘拆分为官方插件的候选（见 §6 V3） |
 
 ## 3. 对外开放形态总览
 
@@ -88,7 +88,7 @@
 ### 4.3 限流与 CORS
 
 - 按 Token 滑动窗口: 默认 120 req/min; 触发 429 + `Retry-After`。重活端点（回测/挖掘提交）另受既有 `heavy_job_limiter` 并发约束。
-- CORS: `OPEN_API_CORS_ORIGINS` 配置（逗号分隔白名单）, 默认空 = 不放行跨域; 放行后浏览器端二开可直接调用。
+- CORS: `OPEN_API_CORS_ORIGINS` 配置（逗号分隔白名单）, 默认空 = 不放行跨域; 放行后浏览器端应用可直接调用。
 - 响应头: `X-RateLimit-Remaining` / `X-RateLimit-Limit`。
 
 ## 5. 核心 API 清单（Tier A 契约）
@@ -103,7 +103,7 @@
 | `GET /api/kline/daily?symbol=&start=&end=` | 日K（前复权/不复权口径参数） |
 | `GET /api/intraday/...` | 分时/多日分时 |
 | `GET /api/index/...` | 指数行情与估值截面 |
-| `GET /api/overview/market-snapshot` | 全市场当日快照（一次拉取, 二开图表直供） |
+| `GET /api/overview/market-snapshot` | 全市场当日快照（一次拉取, 图表直供） |
 
 ### 5.2 扩展数据（read:ext）
 
@@ -185,6 +185,6 @@
 ## 7. 风险与守住的边界
 
 - **Token 泄漏 = 面板数据泄漏**: 默认只读 scope、可随时吊销、创建时明文只显一次; paper:trade 永不默认。
-- **契约冻结过早**: Tier A 从最小两组起步, 按二开反馈逐域升级, 未验证的端点留在 Tier B。
+- **契约冻结过早**: Tier A 从最小两组起步, 按使用反馈逐域升级, 未验证的端点留在 Tier B。
 - **限流误伤本机 UI**: Token 限流只作用于 Bearer 路径; UI 会话不受 Token 桶约束。
 - **不因开放破坏内部演进**: 开放面是「视图 + 网关」, 不重写内部路由; 内部 API 与开放 API 解耦, 由标注层衔接。
