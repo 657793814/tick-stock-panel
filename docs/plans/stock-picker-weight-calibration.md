@@ -1,5 +1,9 @@
 # stock-picker 策略权重 OOS 校准 · 工具与演示结论
 
+> 📦 **已归档（历史文档）**：本文记录当时的方案、实施过程或审查结论，不代表当前实现。
+> 现行能力见 [功能手册](../features.md)，扩展与升级约定见 [开发指南](../secondary-development.md)。
+
+
 > 状态：校准工具已交付并跑通；**演示结论为「不可采纳」**，未改动任何策略文件的权重。
 > 关联：`docs/stock-picker-integration-plan.md` 阶段 5、`docs/strategy-iteration.md` §4、`docs/robust-optimizer-plan.md`。
 

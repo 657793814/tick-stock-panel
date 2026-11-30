@@ -35,7 +35,7 @@ docker compose up --build -d
 
 本仓库的镜像由 Actions 按 `github.repository` 发布到 `ghcr.io/657793814/tick-stock-panel`,上游 `ghcr.io/shy3130/tick-stock-panel:latest` 不含本仓库新增的能力。**镜像只用于快速试跑；部署请以方式 A 本地构建为准。**
 
-> ⚠️ **镜像只在打 `v*` tag 发版时构建推送**(或到 Actions 页手动触发 `Docker 镜像` workflow),日常提交不再刷新:双架构(amd64/arm64)构建成本高,而本仓库的部署入口是本地 compose。因此 `:latest` 对应的是最近一次发版 tag,通常落后于 `main`。可用标签:`:<版本>`(如 `:0.3.17`)、`:<主>.<次>`(如 `:0.3`)、`:v<版本>`(旧写法, 兼容)、`latest`;手动触发时另出 `sha-<提交>`。
+> ⚠️ **镜像只在打 `v*` tag 发版时构建推送**(或到 Actions 页手动触发 `Docker 镜像` workflow),日常提交不再刷新:双架构(amd64/arm64)构建成本高,而本仓库的部署入口是本地 compose。因此 `:latest` 对应的是最近一次发版 tag,通常落后于 `main`。可用标签:`:<版本>`(如 `:1.0.0`)、`:<主>.<次>`(如 `:1.0`)、`:v<版本>`(旧写法, 兼容)、`latest`;手动触发时另出 `sha-<提交>`。
 >
 > 注意:用「桌面客户端发布」workflow 发版时, tag 由 `GITHUB_TOKEN` 创建, **不会**触发镜像构建。需要镜像就在发版后到 Actions 手动 Run 一次 `Docker 镜像`(默认单架构, 要 Apple Silicon 版就填 `linux/amd64,linux/arm64`)。
 

@@ -1,6 +1,6 @@
 # 因子平台总体方案（研究线产品与架构设计 v1）
 
-> 状态标记约定与 `factor-system-design.md` 一致：
+> 状态标记约定与 [`factor-system-design.md`](./plans/factor-system-design.md) 一致：
 > 【现状】= 当前仓库已存在、已核对代码；【设计】= 本方案提出、尚未实现。
 > 所有阶段代号 P0–P4 见 §10 路线图。
 
@@ -24,8 +24,8 @@ P0–P3 已全部实现并通过验证（后端 98 项因子相关测试 + 全�
 
 | 文档 | 角色 | 生效裁定 |
 | --- | --- | --- |
-| 本文（factor-platform-plan.md） | **产品与架构总体方案**：两线架构、导航与页面、交互设计、功能全集、路线图 | 本文 §2–§8 生效后，`factor-system-design.md` §11 的"不新增顶层页面"结论**由本文取代** |
-| `factor-system-design.md` | **后端技术 spec**：FactorSpec schema、DSL 文法与算子表、统计口径（NW/BH-FDR/DSR）、API 契约、缓存键、测试矩阵 | 除 §11 外全部继续有效；本文引用不复制 |
+| 本文（factor-platform-plan.md） | **产品与架构总体方案**：两线架构、导航与页面、交互设计、功能全集、路线图 | 本文 §2–§8 生效后，[`factor-system-design.md`](./plans/factor-system-design.md) §11 的"不新增顶层页面"结论**由本文取代** |
+| [`factor-system-design.md`](./plans/factor-system-design.md) | **后端技术 spec**：FactorSpec schema、DSL 文法与算子表、统计口径（NW/BH-FDR/DSR）、API 契约、缓存键、测试矩阵 | 除 §11 外全部继续有效；本文引用不复制 |
 
 两文冲突时：产品/前端/导航以本文为准；后端 schema、统计公式、API 字段以旧文为准。
 

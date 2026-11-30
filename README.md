@@ -6,6 +6,7 @@
 <br/>
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow?style=for-the-badge)](./LICENSE)
+[![Release](https://img.shields.io/github/v/release/657793814/tick-stock-panel?style=for-the-badge&label=release)](https://github.com/657793814/tick-stock-panel/releases)
 [![Engine: Polars](https://img.shields.io/badge/Engine-Polars-6f42c1?style=for-the-badge)](https://pola.rs/)
 [![Python 3.11+](https://img.shields.io/badge/Python-3.11+-3776AB?style=for-the-badge&logo=python&logoColor=white)](https://www.python.org/)
 [![Node 20+](https://img.shields.io/badge/Node.js-20+-339933?style=for-the-badge&logo=nodedotjs&logoColor=white)](https://nodejs.org/)
@@ -630,6 +631,7 @@ PORT=3018                      # 服务端口
 以下保留上游早期阶段与版本规划记录；本仓库的发布状态请查看 [Releases](https://github.com/657793814/tick-stock-panel/releases)，上游发布状态见 [上游 Releases](https://github.com/shy3130/tick-stock-panel/releases)。
 
 > 表内版本行里的端点数是**该版本当时的契约规模**（61 / 65 / 68），当前规模见上文 [开放能力](#-开放能力open-api--mcp)（75 端点）。
+> **v1.0.0 是本仓库首个正式版本**：版本号从上游 `0.3.x` 重新起算，逐条变更见 [CHANGELOG](./CHANGELOG.md)。
 
 | Phase                 | 内容                                                                                                                               | 状态          |
 | :-------------------- | :--------------------------------------------------------------------------------------------------------------------------------- | :------------ |
@@ -643,8 +645,8 @@ PORT=3018                      # 服务端口
 | **v0.3.2 开放能力版** | API Token + 六档 scope 网关 · 61 端点契约(快照+CI 守护) · 扩展数据读写闭环 · SSE 事件流 · MCP 服务器 · 核心/扩展域边界标注         | ✅            |
 | **v0.3.6**            | [TdxQuant](https://help.tdx.com.cn/quant/) 数据源(realtime/五档/日K/复权/分钟) · 11 官方页面单文件扩展化 + 运行时页面插件 · 扩展表两级拉取配方(概念/行业出厂即用) · AI Responses 协议与会话跨设备 · 情绪评分口径可配置 · 财务画像手动拉取 · 策略池叠加分组 · 65 端点契约 | 🚧          |
 | **v0.3.7**            | 模拟盘重构(多账户对比·策略自动执行) · 桌面修复(TdxQuant Key 探测·macOS 数据目录移出 .app 包) · 界面缩放 transform scale 修复 · 策略安全校验加固(GH #475) · 68 端点契约 | 🚧          |
-| **研究、资讯与提醒**   | **趋势研判**(七因子趋势分 + 历史同状态概率, 样本不足即不给) · **智能选股**(稳健/进攻/观察三组 + 硬风险剔除) · **研究数据**(研报/涨停池/事件驱动/宏观日历) · **参考数据**(申万变迁/估值历史/ST/上市退市, 作为点时因子进回测) · **新闻资讯**(资讯/快讯/公告/专题/异动解读) · **东方财富**(龙虎榜/两融因子化) · **持仓提醒** · **信号库** | ✅            |
-| **多市场与界面改造**   | A 股 / 港股 / 美股按 `market` 隔离 · 全站 UI 重做 · 策略与因子线整合；边界与升级复核见 [演进与升级基线](./docs/secondary-development.md#0-本仓库演进基线)                | ✅ 已落地 |
+| **v1.0.0 研究线**      | **趋势研判**(七因子趋势分 + 历史同状态概率, 样本不足即不给) · **智能选股**(稳健/进攻/观察三组 + 硬风险剔除) · **研究数据**(研报/涨停池/事件驱动/宏观日历) · **参考数据**(申万变迁/估值历史/ST/上市退市, 作为点时因子进回测) · **新闻资讯**(资讯/快讯/公告/专题/异动解读) · **东方财富**(龙虎榜/两融因子化) · **持仓提醒** · **信号库** | ✅            |
+| **v1.0.0 多市场与界面** | A 股 / 港股 / 美股按 `market` 隔离 · 全站 UI 重做 · 策略与因子线整合；边界与升级复核见 [演进与升级基线](./docs/secondary-development.md#0-本仓库演进基线)                | ✅ 已落地 |
 
 ---
 
@@ -652,6 +654,9 @@ PORT=3018                      # 服务端口
 <a id="-完整文档"></a>
 
 ## 📚 完整文档
+
+> 🗂️ **不知道从哪看?** [**文档索引**](./docs/README.md) 按「用 → 改 → 设计 → 归档」分层, 先挑任务再挑文档。
+> 📝 **每个版本改了什么**见 [CHANGELOG.md](./CHANGELOG.md); 历史方案与审查报告归档在 [docs/plans](./docs/plans/README.md)。
 
 ### 安装与日常使用
 

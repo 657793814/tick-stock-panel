@@ -1,5 +1,9 @@
 # quantjourney-bt 策略迁移规格（tick-stock-panel 策略库）
 
+> 📦 **已归档（历史文档）**：本文记录当时的方案、实施过程或审查结论，不代表当前实现。
+> 现行能力见 [功能手册](../features.md)，扩展与升级约定见 [开发指南](../secondary-development.md)。
+
+
 > 任务：把 quantjourney-bt `strategies/` 的 51 个示例策略改写为 tick-stock-panel Polars 表达式策略，写入 `data/strategies/custom/`。
 > 用户选择范围：全部 51 个迁移。26 权重类 + 20 order 类 → Polars 信号策略文件；5 walk-forward 类 → 不作为策略文件，在 `docs/quantjourney-strategy-migration.md` 中作为优化工作流说明。
 > 硬约束：AGENTS.md（最小改动、不覆盖工作区已有修改、不虚构测试/审查结果、以实际验证结果为完成标准）+ 团队工作准则（硬约束优先/统一覆盖优先/最小改动/有效性验证闭环）。策略文件只允许 `import polars as pl`；不改动任何已有项目文件；不新增依赖。

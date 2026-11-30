@@ -1,10 +1,14 @@
 # 模拟盘成交回放与港美股多市场完善方案
 
+> 📦 **已归档（历史文档）**：本文记录当时的方案、实施过程或审查结论，不代表当前实现。
+> 现行能力见 [功能手册](../features.md)，扩展与升级约定见 [开发指南](../secondary-development.md)。
+
+
 > 状态: 实施中。本文档是 `docs/paper-trading-plan.md` 的增量方案，覆盖两件事：
 > 1. 每个模拟账户按固定策略成交，并把买卖点回放到日 K 图上；
 > 2. 把 `tickflow-stock-panel` 的港美股（HK/US）能力适配到本仓库。
 >
-> 遵循 [CONTRIBUTING.md](../CONTRIBUTING.md) 的数据契约、插件化、缓存与测试矩阵要求。
+> 遵循 [CONTRIBUTING.md](../../CONTRIBUTING.md) 的数据契约、插件化、缓存与测试矩阵要求。
 > 本文档区分「已实现」「待实现」，不得把设计示例当成现有 API。
 
 ## 1. 目标与非目标

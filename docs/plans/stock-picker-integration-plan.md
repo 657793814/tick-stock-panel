@@ -1,5 +1,9 @@
 # stock-picker 策略能力整合规划 v2（已按决策更新）
 
+> 📦 **已归档（历史文档）**：本文记录当时的方案、实施过程或审查结论，不代表当前实现。
+> 现行能力见 [功能手册](../features.md)，扩展与升级约定见 [开发指南](../secondary-development.md)。
+
+
 > 状态：**已确认，全量开工中**（用户 2026-11-22 确认）。
 > 分析对象：`/Users/liuzuodong/Documents/workspace/stock-picker`
 > 目标项目：当前仓库 `tick-stock-panel`

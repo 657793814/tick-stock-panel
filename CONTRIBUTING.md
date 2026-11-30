@@ -290,6 +290,7 @@ Author self-check before submitting:
 - [ ] Error paths are fail-closed and never silently return wrong financial results.
 - [ ] Tests fail on the unfixed code and pass after the fix.
 - [ ] Applicable tests, builds, Ruff, and `git diff --check` have been executed.
+- [ ] User-visible changes are recorded under `[Unreleased]` in [`CHANGELOG.md`](./CHANGELOG.md); version bumps go through `python3 scripts/bump_version.py X.Y.Z` instead of editing several files by hand.
 - [ ] The final diff contains no sensitive data, local paths, debug output, or generated files.
 
 ## 11. PR Review Process
@@ -731,6 +732,7 @@ PR 描述必须包含：
 - [ ] 测试能在未修复代码上失败，并在修复后通过。
 - [ ] 已执行适用的测试、构建、Ruff 和 `git diff --check`。
 - [ ] `python3 scripts/check_repo_hygiene.py` 通过（无构建/测试产物入库）。
+- [ ] 用户可见改动已写进 [`CHANGELOG.md`](./CHANGELOG.md) 的 `[Unreleased]`；版本号用 `python3 scripts/bump_version.py X.Y.Z` 修改，不手改多处文件。
 - [ ] 最终 diff 不含敏感数据、本地路径、调试输出和生成文件。
 
 ## 11. PR 复审流程

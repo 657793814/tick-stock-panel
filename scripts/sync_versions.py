@@ -1,15 +1,19 @@
-"""版本号统一派生 — 从 frontend/package.json 同步三处伴生版本标记。
+"""版本号统一派生 — 从 frontend/package.json 同步各处伴生版本标记。
 
 版本号唯一权威 = frontend/package.json (issue #513: 发版只改它时, VERSION /
 backend/pyproject.toml / _FALLBACK_VERSION 三处伴生标记会漂移; Docker 部署
 下运行时读不到 frontend/package.json, 实际生效的是 _FALLBACK_VERSION, 于是
 界面/日志/version API 显示旧版本)。
 
+mcp-server 随仓库一起分发, 版本与主程序对齐 (避免「面板 1.0.0 + MCP 0.3.2」
+这种让人怀疑装错包的情况); 它只是版本号跟随, 不共享代码。uv.lock 里记录的是
+可编辑安装的自身版本, 不同步会让 `uv sync --frozen` 直接失败。
+
 用法:
-    python3 scripts/sync_versions.py            # 幂等写回三处 (无变化则零写入)
+    python3 scripts/sync_versions.py            # 幂等写回所有伴生标记 (无变化则零写入)
     python3 scripts/sync_versions.py --check    # 只校验不一致并退出码 1 (CI 可选)
 
-release.yml / docker.yml 在检出后调用本脚本, 保证构建产物内版本一致;
+release.yml / docker.yml / ci.yml 在检出后调用本脚本, 保证构建产物内版本一致;
 本地改完 package.json 后也可手动跑一次。
 """
 from __future__ import annotations
@@ -25,6 +29,9 @@ PKG = ROOT / "frontend" / "package.json"
 VERSION_FILE = ROOT / "VERSION"
 PYPROJECT = ROOT / "backend" / "pyproject.toml"
 APP_INIT = ROOT / "backend" / "app" / "__init__.py"
+BACKEND_LOCK = ROOT / "backend" / "uv.lock"
+MCP_PYPROJECT = ROOT / "mcp-server" / "pyproject.toml"
+MCP_LOCK = ROOT / "mcp-server" / "uv.lock"
 
 
 def pkg_version() -> str:
@@ -44,7 +51,12 @@ def sync(ver: str, *, check: bool = False) -> list[str]:
     targets = [
         (VERSION_FILE, r"^[^\n]*\n?", f"v{ver}\n"),
         (PYPROJECT, r'^version = "[^"]*"\n', f'version = "{ver}"\n'),
+        # uv.lock 里 editable 包也记着自己那一行版本, 漏改会让 uv sync --frozen 失败
+        (BACKEND_LOCK, r'(name = "tickflow-stock-panel-backend"\nversion = ")[^"]*(")', rf'\g<1>{ver}\g<2>'),
         (APP_INIT, r'^_FALLBACK_VERSION = "[^"]*"\n', f'_FALLBACK_VERSION = "{ver}"\n'),
+        (MCP_PYPROJECT, r'^version = "[^"]*"\n', f'version = "{ver}"\n'),
+        # uv.lock 里 editable 包记着自己的版本，只改 name 紧跟的那一行
+        (MCP_LOCK, r'(name = "tsp-mcp-server"\nversion = ")[^"]*(")', rf'\g<1>{ver}\g<2>'),
     ]
     changed: list[str] = []
     for path, pattern, want_line in targets:
@@ -78,7 +90,7 @@ def main() -> int:
         if args.check:
             return 1
     else:
-        print(f"版本一致: v{ver} (VERSION / pyproject / _FALLBACK_VERSION)")
+        print(f"版本一致: v{ver} (VERSION / 两份 pyproject / _FALLBACK_VERSION / 两份 uv.lock)")
     return 0
 
 

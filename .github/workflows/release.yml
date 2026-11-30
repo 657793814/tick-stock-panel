@@ -16,9 +16,9 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: '版本号 (如 v0.1.33, 用作 Release tag 和标题; 必须与 frontend/package.json 的 version 一致, 否则流水线直接失败)'
+        description: '版本号 (如 v1.0.0, 用作 Release tag 和标题; 必须与 frontend/package.json 的 version 一致, 且 CHANGELOG.md 已有该版本条目, 否则流水线直接失败)'
         required: true
-        default: 'v0.3.17'
+        default: 'v1.0.0'
       platforms:
         description: '要构建的平台 (逗号分隔: windows,macos,linux)'
         required: true
@@ -41,19 +41,17 @@ jobs:
       ver: ${{ steps.filter.outputs.ver }}
     steps:
       - name: 检出代码
-        # 仅为校验版本一致性 (读 frontend/package.json), 浅检出足够
+        # 仅为校验版本一致性 (读 frontend/package.json 与 CHANGELOG.md), 浅检出足够
         uses: actions/checkout@v4
 
       - id: filter
         run: |
           # 版本号唯一权威 = frontend/package.json (安装包、页面显示、更新检查同源)。
-          # 发版输入与它不一致直接失败, 防止 tag/安装包/页面三处版本漂移。
-          PKG_VER=$(python3 -c "import json; print(json.load(open('frontend/package.json'))['version'])")
+          # check_version.py 一并校验: 五处版本文件一致 + CHANGELOG 有该版本条目
+          # + 发版输入与 package.json 匹配。任一项不过直接失败, 防止 tag / 安装包 /
+          # 页面 / 变更日志四处漂移。
           REQ_VER='${{ github.event.inputs.version }}'
-          if [ "v$PKG_VER" != "$REQ_VER" ]; then
-            echo "::error::版本不一致: 发版输入 $REQ_VER, frontend/package.json 为 v$PKG_VER。请以 frontend/package.json 为准, 统一版本号后再发版。"
-            exit 1
-          fi
+          python3 scripts/check_version.py --tag "$REQ_VER"
 
           REQUESTED="${{ github.event.inputs.platforms }}"
           # macOS 仅构建 ARM64 (Apple Silicon), 不构建 Intel:
@@ -286,6 +284,10 @@ jobs:
             - 含纯 Polars 回测引擎; 不含 vectorbt 回测(为控制体积)
             - 系统通知: 设置 → 实时监控 → 系统通知
             - 检查更新: 设置 → 系统设置 → 关于
+
+            ### 📝 本版变更
+
+            逐条能力变化见 [CHANGELOG.md](https://github.com/${{ github.repository }}/blob/main/CHANGELOG.md) 的 `[${{ needs.prepare.outputs.ver }}]` 段。
 
   # 第三步: 生成 latest.json 更新清单 (客户端「检查更新」的稳定契约)
   manifest:

@@ -1,0 +1,55 @@
+name: 版本一致性
+
+# 版本号散落在多处文件 + 一份 CHANGELOG 上: frontend/package.json (唯一权威)、
+# VERSION、两份 pyproject.toml、backend/app/__init__.py 的 _FALLBACK_VERSION、
+# 两份 uv.lock 里可编辑包的自身版本行。任何一处漏改都会让界面、镜像标签、Release 说明三处
+# 口径对不上, 而这类问题发版后才发现, 回滚成本高。
+#
+# 这里单独成 workflow 而不是塞进 ci.yml: ci.yml 用 paths-ignore 跳过了 **.md,
+# 而 CHANGELOG 恰恰是必须校验的对象 —— 放进去会出现「只改了日志/版本号, 检查
+# 反而不跑」的盲区。本 workflow 只在本类文件变化时触发, 不装依赖, 5 秒内结束。
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'frontend/package.json'
+      - 'VERSION'
+      - 'CHANGELOG.md'
+      - 'backend/pyproject.toml'
+      - 'backend/app/__init__.py'
+      - 'mcp-server/pyproject.toml'
+      - 'scripts/check_version.py'
+      - 'scripts/sync_versions.py'
+      - 'scripts/bump_version.py'
+  pull_request:
+    branches: [main]
+    paths:
+      - 'frontend/package.json'
+      - 'VERSION'
+      - 'CHANGELOG.md'
+      - 'backend/pyproject.toml'
+      - 'backend/app/__init__.py'
+      - 'mcp-server/pyproject.toml'
+      - 'scripts/check_version.py'
+      - 'scripts/sync_versions.py'
+      - 'scripts/bump_version.py'
+  workflow_dispatch:
+
+concurrency:
+  group: version-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  version:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+
+      # 校验四件事: 版本号格式、各处版本文件一致、CHANGELOG 有当前版本条目且日期合法、
+      # 最新正式版本就是当前版本。失败信息里带修复命令。
+      - name: 版本号 / CHANGELOG 一致性
+        run: python3 scripts/check_version.py

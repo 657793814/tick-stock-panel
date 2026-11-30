@@ -1,5 +1,9 @@
 # quantjourney-bt 策略迁移映射清单（P2）
 
+> 📦 **已归档（历史文档）**：本文记录当时的方案、实施过程或审查结论，不代表当前实现。
+> 现行能力见 [功能手册](../features.md)，扩展与升级约定见 [开发指南](../secondary-development.md)。
+
+
 迁移范围：quantjourney-bt 全部 51 个示例（26 weights + 20 orders）迁移为 tick-stock-panel 策略库（`data/strategies/custom/`）的 Polars 信号策略文件；5 个 walk-forward 类**不作为策略文件**，作为优化工作流说明（见 `docs/quantjourney-bt-capability-extraction.md` 与本文件第 4 节）。
 
 迁移规格：`docs/quantjourney-strategy-migration-spec.md`。

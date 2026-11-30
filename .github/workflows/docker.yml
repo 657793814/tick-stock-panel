@@ -51,6 +51,13 @@ jobs:
       - name: 同步版本号 (从 frontend/package.json 派生)
         run: python3 scripts/sync_versions.py
 
+      # 打 tag 发版时, tag 必须与 package.json 一致 —— 否则镜像标签 (:v1.0.0)
+      # 与镜像内 /api/version 会指向两个版本, 用户无法判断自己装的是哪一个。
+      # 同时要求 CHANGELOG 已有该版本条目, 避免「发了镜像却没有变更记录」。
+      - name: 校验版本与发版 tag 一致
+        if: startsWith(github.ref, 'refs/tags/')
+        run: python3 scripts/check_version.py --tag "${GITHUB_REF_NAME}"
+
       # QEMU 只在真的需要 arm64 时才装: 单架构构建装了也是白付模拟开销
       - name: Set up QEMU (仅 arm64)
         if: contains(inputs.platforms || 'arm64', 'arm64')
@@ -72,7 +79,7 @@ jobs:
         uses: docker/metadata-action@v5
         with:
           images: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}
-          # 标签口径: 0.3.17 / 0.3 / v0.3.17 三种写法都保留 —— semver 形式便于固定
+          # 标签口径: 1.0.0 / 1.0 / v1.0.0 三种写法都保留 —— semver 形式便于固定
           # 版本, 带 v 的原样标签兼容此前一直拉 :vX.Y.Z 的用户
           tags: |
             type=semver,pattern={{version}}

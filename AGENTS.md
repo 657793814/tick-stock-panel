@@ -10,3 +10,5 @@
 - 保持实现简单、改动范围最小，不处理无关问题。
 - 不覆盖工作区已有修改，不虚构测试或审查结果。
 - 以实际验证结果作为完成标准。
+- 用户可见的能力变化写进 [`CHANGELOG.md`](CHANGELOG.md) 的 `[Unreleased]`；需要改版本号时只用 `python3 scripts/bump_version.py X.Y.Z`，不手改多处版本文件。
+- 文档放在该放的位置：现行说明进 `docs/`，一次性方案与审查报告进 `docs/plans/`，索引见 [`docs/README.md`](docs/README.md)。
