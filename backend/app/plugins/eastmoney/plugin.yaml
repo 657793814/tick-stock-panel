@@ -19,7 +19,7 @@ runtime: none
 entry: app.plugins.eastmoney.provider:EastmoneyProvider
 check: app.plugins.eastmoney.provider:availability
 datasets: [moneyflow, lhb, margin]
-description: "东方财富公开接口(免 token)。事件类能力(路由默认源): moneyflow 个股资金流日线(主力/超大单/大单/小单净额与占比, 约120个交易日); lhb 龙虎榜明细与 margin 融资融券明细(按日全市场, 可回溯历史)。后两者落 data/financials/{lhb_metrics,margin_metrics}, 注册为「龙虎榜」「融资融券」因子组(T日数据T+1生效)。高频请求会触发东财 IP 风控, provider 已内置逐股/逐日节流。"
+description: "东方财富公开接口(免 token)。事件类能力(路由默认源): moneyflow 个股资金流日线(主力/超大单/大单/小单净额与占比, 约120个交易日); lhb 龙虎榜明细与 margin 融资融券明细(按日全市场, 可回溯历史)。后两者落 data/financials/{lhb_metrics,margin_metrics}, 注册为「龙虎榜」「融资融券」因子组(T日数据T+1生效)。高频请求会触发东财 IP 风控, provider 已内置逐股/逐日节流。市场覆盖: 仅 A 股 (港美股不进龙虎榜/两融/资金流口径)。"
 usage_notes:
   - "moneyflow: 逐股, 约 120 交易日历史; 净额单位元(正=净流入), 占比为百分数数值。"
   - "龙虎榜: 单日 1 次请求(全市场), 同一标的多条上榜原因取净额绝对值最大的一条。"

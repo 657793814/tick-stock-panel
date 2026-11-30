@@ -3,6 +3,7 @@
 路由数据集 (全部免 token, 公开接口无 SLA):
   - minute:  ifzq mkline, 单标的 m1, 实测约 482 根 (≈2 交易日), 不支持日期范围参数。
     历史深度浅是上游硬限制, 不能当作全量分钟回补源; 逐日增量落盘可累积。
+    上游 mkline 只覆盖 A 股: 港股/美股标的在 iter_minute 内直接跳过 (港美股分时恒空)。
   - realtime: qt.gtimg.cn 批量快照, 单请求 ≤50 只 (按标的列表拉取)。
     上游无法枚举全市场标的 → get_realtime() 不带 symbols 时明确抛错 (fail-closed),
     全市场快照轮询请路由到可枚举的源; 自选补拉 (get_realtime_symbols) 与
@@ -34,6 +35,7 @@ from typing import Any
 import polars as pl
 
 from app.data_providers.base import ProviderRequestError
+from app.markets import MARKET_CN, market_of
 from app.plugins.tencent.client import (
     SUPPORTED_MINUTE_FREQS,
     TencentClient,
@@ -515,6 +517,12 @@ class TencentProvider:
         parts: list[pl.DataFrame] = []
         pending = 0
         for i, symbol in enumerate(symbols):
+            # 分钟K上游只覆盖 A 股: 港股无分钟K端点 (mkline 对 hk 代码返回 param error),
+            # 美股连代码都映射不到。港美股分时按项目口径恒空, 跳过而不是让整批失败。
+            if market_of(symbol) != MARKET_CN:
+                if on_chunk_done:
+                    on_chunk_done(i + 1, len(symbols))
+                continue
             code = to_code(symbol, asset_type)
             if code is None:
                 if on_chunk_done:

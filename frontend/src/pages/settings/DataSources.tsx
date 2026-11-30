@@ -1188,6 +1188,7 @@ function TickFlowDetail({ active, matrix }: { active: boolean; matrix?: Capabili
           <p className="text-xs text-secondary mt-1.5 leading-relaxed">
             默认数据源,每个能力所需订阅档位见下表 — 当前档位未解锁的能力不会出现在上方「能力路由」的选项里。
             未单独设置的能力默认由 TickFlow 提供;也可在数据源区接入插件替换任意能力。
+            港股/美股标的请确认对应能力路由到支持多市场的源(TickFlow 或第三方多市场源), 内置腾讯/新浪/通达信/东财插件只覆盖 A 股。
           </p>
         </div>
       </div>

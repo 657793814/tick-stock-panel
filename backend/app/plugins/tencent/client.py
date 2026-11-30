@@ -16,6 +16,10 @@
 历史深度限制 (上游不接受日期范围参数, 指定起止日期返回空):
   - m1 最多约 482 根 (≈2 个交易日), m5 约 320 根 (≈7 日), m60 约 4 个月;
   - day/query 固定最近 5 个交易日, 不支持批量。
+
+市场覆盖: mkline 只覆盖沪深京 A 股; 港股 (hkXXXXX) 上游直接返回 param error,
+无任何分钟K端点 (实测 2026-11-30: mkline / hkfqkline 的 m1/m5 均不可用),
+因此港美股分时按项目口径恒空, 不得改由 day/query 差分伪造 OHLC。
 """
 from __future__ import annotations
 
@@ -171,6 +175,10 @@ class TencentClient:
         period = _FREQ_MAP.get(freq)
         if period is None:
             raise TencentError(f"不支持的腾讯分钟周期: {freq}")
+        # 上游 mkline 只认沪深京代码: 港股 (hkXXXXX) 一律返回 code=-1 "param error",
+        # 明确报「不支持港股」而不是把上游的通用错误抛给调用方。
+        if str(code).strip().lower().startswith("hk"):
+            raise TencentError(f"腾讯分钟K不支持港股: {code}")
         params = {"param": f"{code},{period},,,{count}"}
         payload = self._get(MINUTE_KLINE_URL, params=params).json()
         if payload.get("code") != 0:

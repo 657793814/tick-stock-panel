@@ -127,6 +127,27 @@ def test_provider_minute_empty_returns_empty_frame(monkeypatch):
     assert frame.is_empty()
 
 
+def test_client_minute_kline_rejects_hk():
+    """mkline 无港股端点: 直取港股要报明确错误, 不能把上游 param error 原样抛出。"""
+    with pytest.raises(tclient.TencentError, match="不支持港股"):
+        tclient.TencentClient().minute_kline("hk00241", "1m")
+
+
+def test_provider_minute_skips_non_cn_symbols(monkeypatch):
+    """港美股分时恒空: 跳过非 A 股标的, 不能因 00241.HK 让整批分钟请求失败。"""
+    calls: list[str] = []
+
+    def fake_minute_kline(code, freq, count=1000):
+        calls.append(code)
+        return []
+
+    provider = TencentProvider()
+    monkeypatch.setattr(provider, "_get_client", lambda: SimpleNamespace(minute_kline=fake_minute_kline))
+    frame = provider.get_minute(["00241.HK", "AAPL.US", "600519.SH"], None, None)
+    assert frame.is_empty()
+    assert calls == ["sh600519"]
+
+
 def test_minute_gate_allows_tencent_plugin(monkeypatch):
     from app.services import preferences
 

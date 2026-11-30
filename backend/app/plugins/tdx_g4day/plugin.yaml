@@ -7,7 +7,7 @@ runtime: python
 entry: app.plugins.tdx_g4day.provider:TdxG4DayProvider
 check: app.plugins.tdx_g4day.provider:availability
 datasets: [daily]
-description: "通达信官网每日盘后增量包：单个 zip 覆盖沪深北全市场当日日K（含成交额），适合收盘后按交易日增量回填；不复权、无实时、无复权因子。"
+description: "通达信官网每日盘后增量包：单个 zip 覆盖沪深北全市场当日日K（含成交额），适合收盘后按交易日增量回填；不复权、无实时、无复权因子。市场覆盖: 仅沪深京 A 股。"
 install_hint: "无需配置；在 设置 → 数据源 的能力路由中把「日K」切换到「通达信盘后包 (官网 G4)」即可"
 homepage: "https://www.tdx.com.cn/products/data/data/g4day/"
 usage_notes:

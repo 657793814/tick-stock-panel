@@ -26,6 +26,7 @@ description: |
     没有公告日的报告期不产出; 生成项目 canonical 列, 与因子门控同口径;
   - 除权因子: 新浪 qfq/hfq 累计因子反推项目单事件 ex_factor, 仅沪深个股, 北交所无因子。
   非路由直取 (provider.raw): _i 时点档案、估值快照、公告映射、原始报表字典、复权因子原始序列。
+  - 市场覆盖: 仅沪深京 A 股 (港股/美股代码不映射, 港美股标的请路由到支持多市场的源)。
 install_hint: "无需配置; 在 设置 → 数据源 → 能力路由 中选择「新浪财经」即可启用对应能力"
 homepage: "https://finance.sina.com.cn"
 usage_notes:
