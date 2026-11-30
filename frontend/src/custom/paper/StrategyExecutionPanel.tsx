@@ -21,7 +21,8 @@ function SnapshotDetails({ preview }: { preview: ExecutionPreview }) {
       <div><dt className="text-muted">仓位</dt><dd>最多 {s.max_positions} 仓 · 敞口 {Math.round(s.max_exposure_pct * 100)}%</dd></div>
       <div><dt className="text-muted">初始资金</dt><dd>{s.initial_capital.toLocaleString('zh-CN')} 元</dd></div>
       <div><dt className="text-muted">股票池</dt><dd>{s.symbols ? `${s.symbols.length} 只` : '全市场 A 股'}</dd></div>
-      <div className="col-span-2 break-words"><dt className="text-muted">买点 / 卖点</dt><dd>{s.overrides.entry_signals.join('、') || '策略候选入场'} / {s.overrides.exit_signals.join('、') || '无显式卖点，按风控退出'}</dd></div>
+      <div className="col-span-2"><dt className="text-muted">入场类型</dt><dd>{s.overrides.entry_signals.length ? `事件型 · ${s.overrides.entry_signals.length} 个买点信号` : '无事件买点 · 按评分每日轮动（候选超出槽位时取高分）'}</dd></div>
+      <div className="col-span-2 break-words"><dt className="text-muted">买点 / 卖点</dt><dd>{s.overrides.entry_signals.length ? s.overrides.entry_signals.join('、') : '无显式买点，按评分每日轮动'} / {s.overrides.exit_signals.join('、') || '无显式卖点，按风控退出'}</dd></div>
       <div className="col-span-2"><dt className="text-muted">费用</dt><dd>佣金万 {(s.fees.commission_pct * 10000).toFixed(2)} · 印花税千 {(s.fees.stamp_tax_pct * 1000).toFixed(2)} · 滑点 {s.fees.slippage_bps} bps</dd></div>
     </dl>
     <details><summary className="cursor-pointer text-accent">完整参数、过滤、评分与风控</summary><pre className="mt-2 max-h-56 overflow-auto whitespace-pre-wrap break-all text-[10px] text-secondary">{JSON.stringify({ params: s.params, overrides: s.overrides }, null, 2)}</pre></details>
@@ -99,10 +100,11 @@ export function StrategyExecutionPanel({ account }: { account: string }) {
     <div className="flex flex-wrap items-center justify-between gap-2"><h3 className="flex items-center gap-1.5 text-sm font-medium"><SlidersHorizontal className="h-4 w-4 text-accent" />策略买卖点跟单</h3><button className={button} disabled={query.isPending || query.isError} onClick={() => setOpen(true)}>{binding ? '重新绑定' : '绑定参数快照'}</button></div>
     {query.isPending && <p className="text-xs text-muted">读取跟单状态…</p>}
     {query.isError && <div role="alert" className="text-xs text-danger">{query.error.message}<button className={`${button} ml-2`} onClick={() => query.refetch()}>重试</button></div>}
-    {!query.isPending && !query.isError && !binding && <p className="text-[11px] leading-relaxed text-muted">绑定回测配置，按策略买点开仓、卖点平仓。直接读取逐股信号，支持多标的同时触发，运行不依赖页面保持打开。</p>}
+    {!query.isPending && !query.isError && !binding && <p className="text-[11px] leading-relaxed text-muted">绑定回测配置执行：有显式买点的策略按买点开仓，无买点的策略按评分每日轮动；卖点或风控条件平仓。直接读取逐股信号，支持多标的同时触发，运行不依赖页面保持打开。</p>}
     {binding && <>
       <div className="flex items-start justify-between gap-2"><div className="min-w-0"><div className="truncate text-xs font-medium">{binding.snapshot.name} · {binding.enabled ? '已启用' : binding.status === 'blocked' ? '已阻止执行' : '已暂停'}</div><p className="mt-1 text-[11px] leading-relaxed text-muted">{binding.message}</p>{binding.risk_message && <p className="mt-1 text-[11px] text-muted">{binding.risk_message}</p>}</div><button className={`${button} flex shrink-0 items-center gap-1`} disabled={toggle.isPending} onClick={() => toggle.mutate()}>{binding.enabled ? <Pause className="h-3 w-3" /> : <Play className="h-3 w-3" />}{binding.enabled ? '暂停' : '恢复'}</button></div>
       <div className="text-[10px] text-muted">最近处理信号日：{binding.last_bar || '尚未处理'} · 快照 {binding.revision.slice(0, 10)}</div>
+      {binding.last_run && <div className="text-[10px] text-muted">当日候选 {binding.last_run.eligible} 只 · 可用槽位 {binding.last_run.slots} · 已下单 {binding.last_run.submitted} 只{binding.last_run.eligible > binding.last_run.slots ? ' — 候选已超出槽位，属于按评分排序轮动，不是择时买点' : ''}</div>}
       <details><summary className="cursor-pointer text-xs text-accent">参数与差异</summary><div className="mt-2"><SnapshotDetails preview={binding} /></div></details>
       <p className="text-[10px] leading-relaxed text-muted">请勿在本账户手动下单或启用旧规则；检测到其他来源委托会暂停跟单。暂停不撤销已有委托，请在订单列表处理。</p>
       <details><summary className="cursor-pointer text-xs text-muted">最近执行记录 ({binding.events.length})</summary><div className="mt-2 max-h-44 space-y-2 overflow-y-auto text-[10px] text-muted">{!binding.events.length && <div>暂无委托决策</div>}{binding.events.map((e, i) => <div key={`${e.at}-${i}`} className="break-words">{e.at.slice(5, 19).replace('T', ' ')} · {e.symbol} · {e.side === 'buy' ? '买入' : '卖出'} · {reasonLabels[e.reason] || e.reason} · {e.message}</div>)}</div></details>

@@ -1,4 +1,4 @@
-"""断板反包 — 涨停 + 放量 + 涨幅 >3%"""
+"""涨停放量接力 — 涨停 + 放量 + 涨幅 >3%"""
 
 import numpy as np
 
@@ -14,8 +14,8 @@ from app.backtest.matrix import (
 
 META = {
     "id": "broken_board_recovery",
-    "name": "断板反包",
-    "description": "连板≥2后断板1-2天, 出现放量反包信号",
+    "name": "涨停放量接力",
+    "description": "涨停 + 放量(量比≥1.5) + 涨幅>3% 的强势接力; 当前版本不判定断板天数与反包结构",
     "tags": ["涨停", "反包"],
     "asset_types": ["stock"],
     "timeframes": ["1d"],

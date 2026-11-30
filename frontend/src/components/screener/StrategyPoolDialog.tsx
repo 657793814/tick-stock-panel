@@ -18,6 +18,7 @@ interface Props {
 
 const SOURCE_LABEL: Record<string, string> = { custom: '自定义', ai: 'AI', composite: '叠加' }
 const SOURCE_CLS: Record<string, string> = { custom: 'border-amber-400/25 text-amber-500', ai: 'border-purple-500/25 text-purple-400', composite: 'border-teal-500/25 text-teal-500' }
+const ASSET_LABEL: Record<string, string> = { stock: '股票', etf: 'ETF', fx: '外汇', futures: '期货', index: '指数' }
 const BUTTON = 'inline-flex h-8 shrink-0 items-center justify-center gap-1.5 rounded-btn border border-border px-2.5 text-xs text-secondary transition-colors hover:bg-elevated hover:text-foreground disabled:cursor-not-allowed disabled:opacity-40'
 const SELECT_CLS = 'h-7 rounded border border-border bg-base px-1 text-[10px] text-secondary focus:border-accent focus:outline-none disabled:opacity-40'
 type SourceTab = 'all' | 'custom' | 'ai' | 'composite'
@@ -412,6 +413,7 @@ export function StrategyPoolDialog({ pool, onAdded, onClose }: Props) {
                         <span className="strategy-library-strategy-name min-w-0 break-words text-xs font-medium text-foreground" title={strategy.name}>{strategy.name}</span>
                         <span className={cn('shrink-0 rounded border px-1 py-px text-[10px] leading-tight', SOURCE_CLS[strategy.source] ?? SOURCE_CLS.custom)}>{SOURCE_LABEL[strategy.source] ?? strategy.source}</span>
                         <span className="shrink-0 text-[10px] text-muted">{strategy.timeframes?.includes('1m') ? '分钟' : '日线'}</span>
+                        {strategy.asset_types?.map(type => <span key={type} className="shrink-0 rounded border border-border px-1 py-px text-[10px] leading-tight text-muted" title="策略声明的资产类型；策略页只有股票/ETF 两个开关，其他类型不会出现在列表里">{ASSET_LABEL[type] ?? type}</span>)}
                       </div>
                       <p className="mt-0.5 truncate text-[10px] leading-4 text-muted" title={`${strategy.id}${meta?.added_at ? ` · 加入于 ${fmtTime(meta.added_at)}` : ''}`}>{strategy.id}{meta?.added_at && <span className="ml-2">加入于 {fmtTime(meta.added_at)}</span>}</p>
                       {strategy.description && <p className="mt-0.5 truncate text-[11px] leading-4 text-secondary" title={strategy.description}>{strategy.description}</p>}

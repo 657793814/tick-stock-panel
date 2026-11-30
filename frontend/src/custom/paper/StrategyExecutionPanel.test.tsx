@@ -105,6 +105,18 @@ it('keeps binding errors visible and allows re-preview after dependencies change
   expect(document.querySelector('[role="dialog"]')).not.toBeNull()
 })
 
+it('shows entry type and candidate/slot diagnostics for state-driven rotation', async () => {
+  vi.mocked(executionApi.state).mockResolvedValueOnce({ binding: {
+    ...preview, enabled: true, status: 'running', message: '当日逐股信号已处理', last_bar: '2026-10-26',
+    last_run: { bar: '2026-10-26', candidates: 120, eligible: 120, slots: 3, submitted: 3 }, events: [],
+  } })
+  await render()
+  expect(host.textContent).toContain('当日候选 120 只')
+  expect(host.textContent).toContain('可用槽位 3')
+  expect(host.textContent).toContain('候选已超出槽位')
+  expect(host.textContent).toContain('事件型 · 1 个买点信号')
+})
+
 it('reads only config and effective strategy info from a full report', () => {
   expect(sourceFromReport({ config: { strategy_id: 'demo', params: { n: 8 } }, strategy_info: { id: 'demo' }, trades: [{ private: true }] })).toEqual({ config: { strategy_id: 'demo', params: { n: 8 } }, strategy_info: { id: 'demo' }, label: '导入的回测配置' })
   expect(() => sourceFromReport({ config: { factor_name: 'close' } })).toThrow('策略 ID')

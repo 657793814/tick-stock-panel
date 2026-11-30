@@ -33,6 +33,8 @@ export interface ExecutionBinding extends ExecutionPreview {
   status: 'waiting' | 'running' | 'paused' | 'blocked'
   message: string
   last_bar: string | null
+  /** 最近一次策略评估的只读统计：当日入场命中、可用槽位、实际下单数 */
+  last_run?: { bar: string; candidates: number; eligible: number; slots: number; submitted: number } | null
   checked_at?: string
   risk_message?: string
   events: Array<{ at: string; symbol: string; side: string; reason: string; message: string; order_id?: string }>

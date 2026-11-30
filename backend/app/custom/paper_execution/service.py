@@ -56,7 +56,13 @@ class ExecutionService:
         state.setdefault("enabled", False)
         state.setdefault("status", "paused")
         state.setdefault("message", "请核对参数后恢复跟单")
-        for key, default in (("events", []), ("risk", {}), ("exits", {}), ("last_bar", None)):
+        for key, default in (
+            ("events", []),
+            ("risk", {}),
+            ("exits", {}),
+            ("last_bar", None),
+            ("last_run", None),
+        ):
             state.setdefault(key, default)
         if not isinstance(state["enabled"], bool):
             raise ValueError("跟单启用状态不可用，已停止执行")
@@ -385,6 +391,8 @@ class ExecutionService:
             asset_type="stock",
             order_type=order_type,
             source=source,
+            # 换仓日: 卖出释放的预计回款可用于同批买入 (卖出先撮合, 未成交则买单过期)
+            fund_from_pending_sells=(side == "buy"),
         )
         self._event(state, symbol, side, reason, error or "已提交委托", order)
         if order:
@@ -427,6 +435,13 @@ class ExecutionService:
             self._save(state)
             self._sell_intents(state, positions, orders, prices, attempt_day=day)
             held = {s for s, p in positions.items() if p["qty"] > 0}
+            # 换仓日: 已挂 next_open 卖出的持仓在次日开盘先变现, 席位与回款可同批
+            # 用于新买单 (与回测「同日开盘卖旧买新」一致)。卖出未成交时买单会因
+            # 资金不足过期, 不透支。
+            selling = {
+                o["symbol"] for o in orders if o["status"] == "pending" and o["side"] == "sell"
+            }
+            held_live = held - selling
             pending = {
                 o["symbol"] for o in orders if o["side"] == "buy" and o["status"] == "pending"
             }
@@ -466,20 +481,30 @@ class ExecutionService:
             if any(not math.isfinite(result.scores.get(s, 0.0)) for s in selected):
                 raise ValueError("入场评分无效，不能确定买入顺序")
             selected.sort(key=lambda s: result.scores.get(s, 0.0), reverse=True)
-            slots = snapshot["max_positions"] - len(held | pending)
-            selected = selected[: max(0, slots)]
+            eligible = len(selected)
+            slots = max(0, snapshot["max_positions"] - len(held_live | pending))
+            selected = selected[:slots]
+            # 只读诊断: 当日入场命中数 / 可用槽位 / 实际下单数, 用于解释「为什么几乎每天都满仓」。
+            state["last_run"] = {
+                "bar": day,
+                "candidates": len(entries),
+                "eligible": eligible,
+                "slots": slots,
+                "submitted": 0,
+            }
             if not selected:
                 return
-            if any(_price(prices.get(s)) is None for s in held):
+            if any(_price(prices.get(s)) is None for s in held_live):
                 raise DataNotReady("持仓缺少当日价格，等待数据补齐后计算敞口")
-            mv = sum(positions[s]["qty"] * prices[s] for s in held)
-            equity = acc["cash"] + mv
+            mv = sum(positions[s]["qty"] * prices[s] for s in held_live)
+            proceeds = paper.pending_sell_proceeds(self.data_dir, state["account"])
+            equity = acc["cash"] + proceeds + mv
             reserved = sum(
                 self._reserved(o, acc)
                 for o in orders
                 if o["status"] == "pending" and o["side"] == "buy"
             )
-            available = max(0.0, acc["cash"] - reserved)
+            available = max(0.0, acc["cash"] + proceeds - reserved)
             capacity = max(0.0, equity * snapshot["max_exposure_pct"] - mv - reserved)
             target = equity * snapshot["max_exposure_pct"] / snapshot["max_positions"]
             budget = min(available, capacity, target * len(selected))
@@ -507,6 +532,7 @@ class ExecutionService:
                     continue
                 order = self._submit(state, orders, symbol, "buy", "signal", day, price, qty=qty)
                 if order:
+                    state["last_run"]["submitted"] += 1
                     cost = self._reserved(order, acc)
                     available -= cost
                     capacity -= cost

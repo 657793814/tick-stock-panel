@@ -509,7 +509,7 @@ function SetupCard({ accId, onDone, onCancel }: { accId: string; onDone: (create
               <label className="block text-[10px] text-muted">最大持仓</label>
               <input type="number" min="0" step="1" value={maxPositions} onChange={e => setMaxPositions(e.target.value)}
                 className="mt-1 w-full rounded-btn border border-border bg-base px-1.5 py-1 font-mono text-xs outline-none focus:border-accent/50"
-                title="最多同时持有的标的数 (买入开新仓受限, 加仓/卖出不受限, 0 = 不限) — 与回测 max_positions 同口径" />
+                title="最多同时持有的标的数 (仅限制买入开新仓, 加仓/卖出不受限); 0 = 不额外限制, 系统硬上限 50 只" />
             </div>
             <div className="col-span-2">
               <label className="block text-[10px] text-muted">订单类型</label>
@@ -1271,7 +1271,7 @@ function AutoRulesPanel({ acc }: { acc: string }) {
               </span>
               <span className="w-16 shrink-0 text-[11px] text-muted">{ORDER_TYPE_LABEL[r.order_type]} · 冷却{r.cooldown_days}天</span>
               {r.max_positions != null && r.max_positions > 0 && (
-                <span className="shrink-0 text-[11px] text-muted" title="最大同时持仓标的数 (0 = 不限)">≤{r.max_positions}仓</span>
+                <span className="shrink-0 text-[11px] text-muted" title="最大同时持仓标的数 (0 = 不额外限制, 系统硬上限 50 只)">≤{r.max_positions}仓</span>
               )}
               <button
                 onClick={() => toggleM.mutate({ id: r.id, enabled: !r.enabled })}
@@ -1441,7 +1441,7 @@ function AutoRuleForm({ acc, onDone, onCancel }: { acc: string; onDone: () => vo
             className="mt-1 w-full rounded-btn border border-border bg-base px-3 py-1.5 font-mono text-sm outline-none focus:border-accent/50" />
         </div>
         <div>
-          <label className="text-[11px] text-muted" title="最多同时持有的标的数 (买入开新仓受限, 0 = 不限) — 与回测 max_positions 同口径">最大持仓 (标的数)</label>
+          <label className="text-[11px] text-muted" title="最多同时持有的标的数 (仅限制买入开新仓); 0 = 不额外限制, 系统硬上限 50 只">最大持仓 (标的数)</label>
           <input type="number" min="0" step="1" value={maxPositions} onChange={e => setMaxPositions(e.target.value)}
             className="mt-1 w-full rounded-btn border border-border bg-base px-3 py-1.5 font-mono text-sm outline-none focus:border-accent/50" />
         </div>
@@ -2288,7 +2288,7 @@ function BatchCreateModal({ onClose, onCreated }: { onClose: () => void; onCreat
             <input type="number" value={cooldown} onChange={e => setCooldown(e.target.value)} className={cn(inputCls, 'mt-1')} />
           </div>
           <div>
-            <label className={labelCls} title="最多同时持有的标的数 (买入开新仓受限, 0 = 不限) — 与回测 max_positions 同口径">最大持仓 (标的数)</label>
+            <label className={labelCls} title="最多同时持有的标的数 (仅限制买入开新仓); 0 = 不额外限制, 系统硬上限 50 只">最大持仓 (标的数)</label>
             <input type="number" min="0" step="1" value={maxPositions} onChange={e => setMaxPositions(e.target.value)} className={cn(inputCls, 'mt-1')} />
           </div>
           <div className="grid grid-cols-3 gap-2 md:col-span-2">
@@ -3345,6 +3345,7 @@ function AccountPanel({ acc, name, autoRules, onDeleted }: { acc: string; name?:
   const [replayRound, setReplayRound] = useState<PaperReplayRound | null>(null)
   const [showAllOrders, setShowAllOrders] = useState(false)
   const [showAllTrades, setShowAllTrades] = useState(false)
+  const [settleMsg, setSettleMsg] = useState<string | null>(null)
 
   const overviewQ = useQuery({ queryKey: QK.paperOverview(acc), queryFn: () => api.paperOverview(acc) })
   const ordersQ = useQuery({ queryKey: QK.paperOrders(acc), queryFn: () => api.paperOrders(undefined, acc) })
@@ -3372,6 +3373,16 @@ function AccountPanel({ acc, name, autoRules, onDeleted }: { acc: string; name?:
 
   // 'paper' 前缀兜底失效: 覆盖全部账户的全部查询 (订单变动可能影响净值/统计)
   const invalidateAll = () => qc.invalidateQueries({ queryKey: QK.paperAll })
+
+  // 手动补结算: 停机/管道失败会让 next_open 单一直挂「待成交」, 这里逐日回放 (幂等)
+  const settleM = useMutation({
+    mutationFn: () => api.paperSettle(acc),
+    onSuccess: res => {
+      setSettleMsg(`结算至 ${res.day}: 成交 ${res.filled} 笔, 过期 ${res.expired} 笔`)
+      invalidateAll()
+    },
+    onError: (e: unknown) => setSettleMsg(e instanceof Error ? e.message : '补结算失败'),
+  })
 
   const cancelM = useMutation({
     mutationFn: (id: string) => api.paperOrderCancel(id, acc),
@@ -3461,6 +3472,15 @@ function AccountPanel({ acc, name, autoRules, onDeleted }: { acc: string; name?:
           <Settings className="h-3 w-3" />
           佣金 {((ov.fees?.commission_pct ?? 0) * 10000).toFixed(1)}‱ · 印花税 {((ov.fees?.stamp_tax_pct ?? 0) * 1000).toFixed(1)}‰{ov.market === 'hk' ? '双边' : ''} · 滑点 {ov.fees?.slippage_bps ?? 0}bps
         </button>
+        <button
+          onClick={() => settleM.mutate()}
+          disabled={settleM.isPending}
+          className="rounded-btn border border-border px-2 py-0.5 text-[11px] text-muted transition-colors hover:border-accent/40 hover:text-accent disabled:opacity-50"
+          title="按交易日回放撮合顺延单并定版净值 (幂等, 不会重复成交)。用于停机或盘后管道失败导致 next_open/close 单一直待成交"
+        >
+          {settleM.isPending ? '结算中…' : '补结算'}
+        </button>
+        {settleMsg && <span className="text-[10px] text-muted">{settleMsg}</span>}
         <button
           onClick={() => api.paperFreeze(ov.status !== 'frozen', acc).then(invalidateAll)}
           className="rounded-btn border border-border px-2 py-0.5 text-[11px] text-muted transition-colors hover:border-warning/40 hover:text-warning"

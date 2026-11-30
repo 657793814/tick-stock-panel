@@ -32,7 +32,7 @@ from typing import Any
 import polars as pl
 
 from app.data_providers.base import ProviderRequestError
-from app.market_time import cn_today
+from app.market_time import CN_TZ, cn_today
 from app.plugins.sina.client import (
     SinaClient,
     SinaError,
@@ -166,7 +166,7 @@ def _pct(value: Any) -> float | None:
 def _naive_bj(value: datetime | None) -> datetime | None:
     if value is None:
         return None
-    return value.astimezone(timedelta(hours=8)).replace(tzinfo=None) if value.tzinfo else value
+    return value.astimezone(CN_TZ).replace(tzinfo=None) if value.tzinfo else value
 
 
 def _today() -> date:

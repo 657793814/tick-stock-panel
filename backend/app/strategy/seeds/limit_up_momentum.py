@@ -7,7 +7,7 @@ from app.backtest.matrix import MarketDataMatrix, SignalMatrix, make_signal_matr
 META = {
     "id": "limit_up_momentum",
     "name": "连板接力",
-    "description": "连板股 + 今日涨幅 > 5%, 连板接力追踪",
+    "description": "≥2连板 + 今日涨幅 > 5%, 连板接力追踪",
     "tags": ["涨停", "连板", "接力"],
     "asset_types": ["stock"],
     "timeframes": ["1d"],
@@ -27,7 +27,7 @@ META = {
             "id": "min_boards",
             "label": "最少连板",
             "type": "int",
-            "default": 1,
+            "default": 2,
             "min": 1,
             "max": 10,
             "step": 1,
@@ -62,7 +62,7 @@ class LimitUpMomentumMatrixStrategy:
             )
         if params.get("use_boards_filter", True):
             entry &= matrix_feature(market, "consecutive_limit_ups") >= int(
-                params.get("min_boards", 1)
+                params.get("min_boards", 2)
             )
         return make_signal_matrix(
             market.shape,

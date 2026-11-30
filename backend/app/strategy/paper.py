@@ -497,11 +497,15 @@ def create_order(
     asset_type: str | None = None,
     ref_price: float | None = None,
     source: str = "manual",
+    fund_from_pending_sells: bool = False,
 ) -> tuple[dict | None, str | None]:
     """创建订单并校验。qty 与 amount 二选一 (amount 按参考价折算百股)。
 
     order_type: market(即时, 盘中钩子撮合) / next_open / close。
     ETF 即时单自动转 next_open (盘中钩子只喂股票快照)。
+    fund_from_pending_sells: 买入资金预检把同账户待成交卖出的预计回款计入可用
+    (换仓日「先卖后买」同批 next_open 单)。撮合按 created_at 先到先得, 卖出成功
+    后这笔现金确实可用; 卖出未成交时依赖它的买单会按「资金不足」过期。
     返回 (order, None) 或 (None, 错误信息)。
     """
     with PAPER_LOCK:
@@ -545,9 +549,12 @@ def create_order(
         acc_cash = float(acc["cash"])
         if side == "buy":
             # 买入资金预检 (按参考价上界估算, 撮合时二次校验)
+            available_cash = acc_cash
+            if fund_from_pending_sells:
+                available_cash += pending_sell_proceeds(data_dir, account_id)
             est_price = float(ref_price) if ref_price else 0.0
-            if est_price > 0 and qty * est_price * (1 + acc["slippage_bps"] / 10000) + buy_fee(qty, est_price, acc["commission_pct"], acc["stamp_tax_pct"], market=market) > acc_cash:
-                return None, f"可用资金不足 (需约 {qty * est_price:.0f}, 可用 {acc_cash:.0f})"
+            if est_price > 0 and qty * est_price * (1 + acc["slippage_bps"] / 10000) + buy_fee(qty, est_price, acc["commission_pct"], acc["stamp_tax_pct"], market=market) > available_cash:
+                return None, f"可用资金不足 (需约 {qty * est_price:.0f}, 可用 {available_cash:.0f})"
         else:
             held = sell_capacity(data_dir, symbol, account_id)
             if held is None:
@@ -723,6 +730,35 @@ def sell_capacity(
         if o["status"] == "pending" and o["side"] == "sell" and o["symbol"] == symbol
     )
     return available, pending_sell
+
+
+def pending_sell_proceeds(
+    data_dir: Path, account_id: str = DEFAULT_ACCOUNT_ID,
+) -> float:
+    """待成交卖出的预计回款 (委托参考价扣滑点与卖出费用)。
+
+    仅用于换仓日同批 next_open 买单的资金预检: 撮合按 created_at 先到先得,
+    卖出成功时这笔现金确实可用; 卖出未成交(跌停/停牌)时, 依赖它的买单会按
+    「资金不足」过期, 不会透支 — 与回测「卖出失败则买不进」口径一致。
+    参考价缺失的卖单按 0 计, 不虚增可用资金。
+    """
+    acc = get_account(data_dir, account_id)
+    if acc is None:
+        return 0.0
+    market = acc.get("market", "cn")
+    total = 0.0
+    for o in load_orders(data_dir, account_id):
+        if o.get("status") != "pending" or o.get("side") != "sell":
+            continue
+        price = float(o.get("ref_price") or 0.0)
+        qty = int(o.get("qty") or 0)
+        if price <= 0 or qty <= 0:
+            continue
+        px = apply_slippage(price, "sell", float(acc["slippage_bps"]))
+        total += max(0.0, qty * px - sell_fee(
+            qty, px, acc["commission_pct"], acc["stamp_tax_pct"], market=market,
+        ))
+    return total
 
 
 def _available_of(pos: dict, today: str | None = None, *, market: str = "cn") -> int:

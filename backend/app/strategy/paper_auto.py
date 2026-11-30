@@ -69,7 +69,7 @@ def validate_rule(rule: dict) -> None:
         raise ValueError("cooldown_days 必须是非负整数")
     max_positions = rule.get("max_positions", 0)
     if isinstance(max_positions, bool) or not isinstance(max_positions, int) or max_positions < 0:
-        raise ValueError("max_positions 必须是非负整数 (0 = 不限制)")
+        raise ValueError("max_positions 必须是非负整数 (0 = 不额外限制, 仍受系统 50 只上限约束)")
 
 
 def normalize_rule(rule: dict) -> dict:
@@ -85,7 +85,9 @@ def normalize_rule(rule: dict) -> dict:
     d.setdefault("size_mode", "fixed_amount")
     d.setdefault("order_type", "next_open")
     d.setdefault("cooldown_days", 5)
-    d.setdefault("max_positions", 0)   # 0 = 不限制 (对齐回测 max_positions 语义)
+    # 0 = 本规则不额外限制持仓数, 实际仍受 paper.MAX_POSITION_SYMBOLS (50) 硬上限约束。
+    # 注意: 回测的 0 表示「不开仓」, 两者语义不同, 不要互相套用。
+    d.setdefault("max_positions", 0)
     d.setdefault("enabled", True)
     d.setdefault("created_at", _now_iso())
     return d

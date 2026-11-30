@@ -1627,7 +1627,7 @@ export interface PaperArenaSource {
   size_value?: number
   order_type?: 'market' | 'next_open' | 'close'
   cooldown_days?: number
-  /** 最大同时持仓标的数 (0 = 不限); 对齐回测 max_positions 口径 */
+  /** 最大同时持仓标的数 (0 = 不额外限制, 仍受系统硬上限 50 只约束) */
   max_positions?: number
 }
 
@@ -1729,7 +1729,7 @@ export interface PaperAutoRule {
   size_value: number
   order_type: 'market' | 'next_open' | 'close'
   cooldown_days: number
-  /** 最大同时持仓标的数 (仅约束买入开新仓, 0 = 不限); 对齐回测 max_positions 口径 */
+  /** 最大同时持仓标的数 (仅约束买入开新仓, 0 = 不额外限制, 仍受系统硬上限 50 只约束) */
   max_positions?: number
   enabled: boolean
   created_at: string
@@ -5822,6 +5822,15 @@ export const api = {
 
   paperFreeze: (frozen: boolean, account?: string) =>
     request<{ account: PaperAccount }>(accUrl('/api/paper/freeze?frozen=' + frozen, account), { method: 'POST' }),
+
+  /** 手动补结算: 逐日回放撮合 (幂等), 用于停机/管道失败导致 next_open 单一直待成交 */
+  paperSettle: (account?: string, day?: string) =>
+    request<{
+      day: string
+      filled: number
+      expired: number
+      accounts: Array<{ account: string; filled: number; expired: number; corp_actions: number; settled_days: string[] }>
+    }>(accUrl(`/api/paper/settle${day ? `?day=${encodeURIComponent(day)}` : ''}`, account), { method: 'POST' }),
 
   /** 删除账户及其全部数据 (不可恢复); 有持仓/待成交订单时后端拒绝, force=true 强删 */
   paperDeleteAccount: (force: boolean, account?: string) =>

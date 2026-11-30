@@ -519,6 +519,24 @@ def test_kline_provider_daily_and_minute(monkeypatch):
     assert "新浪日 K" in str(exc.value) and "请求失败" in str(exc.value)
 
 
+def test_provider_minute_accepts_tz_aware_range(monkeypatch):
+    """回归: tz-aware 起止时间要走 _naive_bj; 之前误把 timedelta 当 tzinfo 传给
+    astimezone 会抛 TypeError, 让整条盘后管道在分钟阶段中断 (模拟盘结算不执行)。"""
+    from datetime import timedelta, timezone
+
+    monkeypatch.setattr(sina_provider, "cn_today", lambda: "2026-11-28")
+    monkeypatch.setattr(sina_provider.time, "sleep", lambda _s: None)
+    client = _FakeClient(klines={("sh600519", "1m"): _MINUTE_RAW})
+    provider = _provider_with(client)
+    tz = timezone(timedelta(hours=8))
+    frame = provider.get_minute(
+        ["600519.SH"],
+        datetime(2026, 11, 28, 9, 25, tzinfo=tz),
+        datetime(2026, 11, 28, 15, 5, tzinfo=tz),
+    )
+    assert frame.height == 1  # 仅 11-28 09:31 落在区间内
+
+
 def test_full_minute_today_only_and_failure_isolation(monkeypatch):
     monkeypatch.setattr(sina_provider, "cn_today", lambda: "2026-11-28")
     monkeypatch.setattr(sina_provider.time, "sleep", lambda _s: None)

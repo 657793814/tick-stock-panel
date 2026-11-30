@@ -40,7 +40,8 @@ META = {
 }
 
 EXECUTION_BACKEND = "matrix_native"
-ENTRY_SIGNALS = ["signal_ma_golden_5_20", "signal_ma_golden_20_60"]
+# 入场是「多头排列 + 动量为正」的状态, 不是事件信号; 按约定留空, 不拿 MA 金叉顶替。
+ENTRY_SIGNALS = []
 EXIT_SIGNALS = ["signal_ma_dead_5_20", "signal_ma20_breakdown"]
 STOP_LOSS = -0.06
 MAX_HOLD_DAYS = 20
@@ -73,7 +74,6 @@ class BullishAlignmentMatrixStrategy:
             exit=exit_.astype(np.uint8),
             entry_signal_code=np.where(entry, 0, -1).astype(np.int16),
             exit_signal_code=np.where(ma_dead, 0, np.where(ma20_breakdown, 1, -1)).astype(np.int16),
-            entry_signal_ids=("signal_ma_golden_5_20", "signal_ma_golden_20_60"),
             exit_signal_ids=("signal_ma_dead_5_20", "signal_ma20_breakdown"),
         )
 

@@ -1,6 +1,6 @@
 """扩展的信号/参数/订单契约，使用真实策略引擎与模拟仓账务。"""
 
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from types import SimpleNamespace
 
 import polars as pl
@@ -81,6 +81,21 @@ def test_six_signals_are_not_truncated_or_merged_and_restart_does_not_duplicate(
     restarted = ExecutionService(env.root, env.engine, env.screener, env.service.quotes)
     restarted.tick(NOW)
     assert len(paper.load_orders(env.root)) == 6
+
+
+def test_last_run_records_candidate_slot_and_submitted_counts(env):
+    """诊断字段: 当日入场命中、可用槽位、实际下单数, 用于解释满仓行为。"""
+    bind(env, max_positions=2)
+    env.service.tick(NOW)
+    run = env.service.get("default")["last_run"]
+    assert run == {
+        "bar": DAY.isoformat(),
+        "candidates": 6,
+        "eligible": 6,
+        "slots": 2,
+        "submitted": 2,
+    }
+    assert len(paper.load_orders(env.root)) == 2
 
 
 def test_candidate_without_entry_signal_does_not_buy(env):
@@ -305,6 +320,82 @@ def test_max_hold_uses_trading_bars_not_calendar_days(env, monkeypatch):
     set_bar(env, 28, exit=False)
     env.service.tick(NOW.replace(day=28))
     assert not [o for o in paper.load_orders(env.root) if o["side"] == "sell"]
+
+
+def test_rotation_day_sells_and_buys_share_next_open(env, monkeypatch):
+    """换仓日与回测一致: 卖出释放的席位与预计回款可用于同批 next_open 买单。"""
+    bind(env, max_positions=6, max_exposure_pct=1.0, overrides={"max_hold_days": 1})
+    env.service.tick(NOW)
+    assert len([o for o in paper.load_orders(env.root) if o["side"] == "buy"]) == 6
+    repo = fill_buys(env, monkeypatch, day=27)
+    # 持有天数按交易日序列计算: 27 建仓 → 28 已持 1 个交易日
+    class HoldRepo:
+        def get_daily_batch(self, symbols, start, end, columns=None):
+            days = [DAY.replace(day=27), DAY.replace(day=28)]
+            return pl.DataFrame({
+                "symbol": [s for s in symbols for _ in days],
+                "date": [d for _ in symbols for d in days],
+            })
+
+    env.screener.repo = HoldRepo()
+
+    # 27 收盘: 新增 6 只候选; 28 收盘 max_hold=1 触发旧仓全部卖出, 同时可开新仓
+    new_symbols = [f"{i:06d}.SZ" for i in range(6, 12)]
+    env.screener.frame = pl.concat([
+        env.screener.frame,
+        pl.DataFrame({
+            "symbol": new_symbols,
+            "date": [DAY.replace(day=27)] * 6,
+            "close": [10.0] * 6,
+            "raw_close": [10.0] * 6,
+            "signal_entry": [True] * 6,
+            "signal_exit": [False] * 6,
+        }),
+    ])
+    set_bar(env, 28, entry=True, exit=False)
+    monkeypatch.setattr(paper, "cn_today", lambda: DAY.replace(day=28))
+    # 模拟真实时钟的微秒递增: 卖出单先于买入单创建, 撮合按 created_at 先卖后买
+    clock = {"n": 0}
+
+    def _tick_now():
+        clock["n"] += 1
+        return NOW.replace(day=28) + timedelta(microseconds=clock["n"])
+
+    monkeypatch.setattr(paper, "cn_now", _tick_now)
+    env.service.tick(NOW.replace(day=28))
+
+    orders = paper.load_orders(env.root)
+    sells = [o for o in orders if o["side"] == "sell" and o["status"] == "pending"]
+    buys = [
+        o for o in orders
+        if o["side"] == "buy" and o["status"] == "pending"
+        and str(o["created_at"]).startswith(DAY.replace(day=28).isoformat())
+    ]
+    _state = env.service.get("default")
+    assert len(sells) == 6, {k: _state.get(k) for k in ("status", "message", "last_bar", "enabled", "risk_message")}
+    assert len(buys) == 6
+    # 买入总额不超过「现金 + 卖出预计回款」, 不透支
+    cash = paper.get_account(env.root)["cash"]
+    assert sum(o["qty"] * o["ref_price"] for o in buys) <= cash + paper.pending_sell_proceeds(env.root)
+
+    # 29 开盘: 卖出先成交, 买入再用回款成交 (不被资金不足拒绝)
+    symbols = env.screener.frame["symbol"].to_list()
+    repo.append_daily(pl.DataFrame({
+        "symbol": symbols,
+        "date": [DAY.replace(day=29)] * len(symbols),
+        "open": [10.0] * len(symbols),
+        "high": [10.0] * len(symbols),
+        "low": [10.0] * len(symbols),
+        "close": [10.0] * len(symbols),
+        "volume": [10000.0] * len(symbols),
+        "amount": [100000.0] * len(symbols),
+    }))
+    monkeypatch.setattr(paper, "cn_today", lambda: DAY.replace(day=29))
+    monkeypatch.setattr(paper, "cn_now", lambda: NOW.replace(day=29))
+    summary = paper.settle_day(env.root, DAY.replace(day=29).isoformat())
+    assert summary["filled"] == 12
+    assert all(o["status"] == "filled" for o in paper.load_orders(env.root))
+    assert paper.get_account(env.root)["cash"] >= 0
 
 
 def test_fee_drift_and_manual_orders_pause_only_managed_account(env):

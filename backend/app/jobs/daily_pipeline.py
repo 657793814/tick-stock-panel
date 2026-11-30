@@ -929,20 +929,27 @@ def run_now(
         minute_start = today - _td(days=minute_days)
         emit("sync_minute", 90, f"获取分钟K [{minute_start} ~ {today}]…")
         logger.info("sync_minute: [%s ~ %s] start", minute_start, today)
-        minute_symbols = _resolve_minute_symbols(capset, repo)
-        def _minute_chunk_progress(cur: int, tot: int, seg_label: str = "") -> None:
-            emit("sync_minute", 90 + int(3 * cur / tot),
-                 f"分钟K 批次 {cur}/{tot}" + (f" [{seg_label}]" if seg_label else ""),
-                 stage_pct=int(100 * cur / tot), skip_log=True)
-        written_minute = kline_sync.sync_and_persist_minute(
-            minute_symbols, repo, capset, days=minute_days,
-            on_chunk_done=_minute_chunk_progress,
-        )
-        minute_dir = repo.store.data_dir / "kline_minute"
-        minute_cover_days = len(list(minute_dir.glob("date=*"))) if minute_dir.exists() else 0
-        emit("sync_minute", 93, f"分钟K完成,覆盖 {minute_cover_days} 天")
-        logger.info("sync_minute: [%s ~ %s] done, %d days", minute_start, today, minute_cover_days)
-        _invalidate("minute")
+        # 分钟K 是可选数据集: 取数失败只记阶段错误, 不能阻断后续的模拟盘结算
+        # (否则 next_open/close 单会因为一个可选阶段失败而一直挂 pending)。
+        try:
+            minute_symbols = _resolve_minute_symbols(capset, repo)
+            def _minute_chunk_progress(cur: int, tot: int, seg_label: str = "") -> None:
+                emit("sync_minute", 90 + int(3 * cur / tot),
+                     f"分钟K 批次 {cur}/{tot}" + (f" [{seg_label}]" if seg_label else ""),
+                     stage_pct=int(100 * cur / tot), skip_log=True)
+            written_minute = kline_sync.sync_and_persist_minute(
+                minute_symbols, repo, capset, days=minute_days,
+                on_chunk_done=_minute_chunk_progress,
+            )
+            minute_dir = repo.store.data_dir / "kline_minute"
+            minute_cover_days = len(list(minute_dir.glob("date=*"))) if minute_dir.exists() else 0
+            emit("sync_minute", 93, f"分钟K完成,覆盖 {minute_cover_days} 天")
+            logger.info("sync_minute: [%s ~ %s] done, %d days", minute_start, today, minute_cover_days)
+            _invalidate("minute")
+        except Exception as e:  # noqa: BLE001
+            logger.warning("sync_minute failed: %s", e)
+            emit("sync_minute", 93, f"分钟K失败:{e}")
+            stage_errors.append(f"minute sync: {e}")
     else:
         skipped.append("sync_minute")
         if minute_on:
