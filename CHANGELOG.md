@@ -42,6 +42,9 @@
 
 ### 文档
 
+- **README 收敛**：按「先看结论 → 再点细节」重排，篇幅减半；多市场实现清单拆到 [docs/multimarket.md](./docs/multimarket.md)，Codex 挂载、macOS 安装注意、内存与低配机器拆到 [部署指南](./docs/deployment.md)，路线图历史表格改为指向 CHANGELOG。
+- **修正能力表述**：此前 README 与 [AI 策略迭代](./docs/strategy-iteration.md) 写「明确不做 AI 荐股」，与已内置的智能选股能力冲突。现统一为「内置可解释的候选榜（三组 + 推荐理由 + 风险标签），不做涨停预测、目标价、买卖指令与收益承诺」。
+
 ### 工程
 
 ---

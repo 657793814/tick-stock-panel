@@ -29,6 +29,23 @@ git pull
 docker compose up --build -d
 ```
 
+### Codex CLI 挂载、版本覆盖与插件开关
+
+镜像内置固定版本的 **Codex CLI**,Compose 会将主机 `${HOME}/.codex` 只读挂载到容器,因此主机需先完成 Codex 登录。若主机 Codex 使用 loopback local-access provider,容器会保留实际端口并自动将主机名映射为 `host.docker.internal`。需要覆盖镜像内版本时可设置构建参数:
+
+```bash
+CODEX_CLI_VERSION=0.144.3 docker compose up --build
+```
+
+> **Windows 用户注意**:纯 PowerShell / CMD 下 `HOME` 环境变量通常未设置,会导致挂载路径解析失败、容器读不到 Codex 登录态。请在 `.env` 中显式指定主机 Codex 目录:
+>
+> ```bash
+> # PowerShell 示例(实际路径以本机为准)
+> echo "CODEX_HOME_HOST=C:\Users\你的用户名\.codex" >> .env
+> ```
+
+> Codex CLI 模式允许容器读取本机 Codex 登录凭据,仅应在受信任的本机环境启用。凭据目录以只读方式挂载,不会写入镜像。
+
 ---
 
 ## 方式 B:GHCR 现成镜像(仅发版构建,可选试跑)
@@ -161,6 +178,23 @@ docker cp tsp:/data ./tsp-data-backup
 > - 直接删除整个项目文件夹重新 `git clone`
 >
 > 若 `git pull` 报冲突,通常是本地误改了被跟踪的文件,请先 `git stash` 暂存再 pull,或单独联系作者,不要直接执行上面的命令。
+
+---
+
+## 桌面客户端安装注意(macOS)
+
+从 [Releases](https://github.com/657793814/tick-stock-panel/releases) 下载 `TSP-macos-arm64-*.dmg`,拖入「应用程序」后再运行。
+
+- **仅支持 Apple Silicon(M 系列芯片)**,暂无 Intel 版本。
+- **数据位置**:用户数据(API Key、AI 配置、自选、行情数据)存放在 `~/Library/Application Support/TSP`,**升级替换 TSP.app 不会丢失**。
+- **≤ v0.3.6 老用户升级须知**:旧版把数据存在 App 包内部(`TSP.app/Contents/MacOS/data`),直接用新 App 替换会把旧数据一起移入废纸篓。升级前请先备份该目录;若已替换,可从废纸篓把旧 `TSP.app` 拖出并取出 `Contents/MacOS/data`,恢复进新 App 同位置后启动一次,程序会自动把数据迁移到上述安全位置。
+- **不要直接在 dmg 挂载窗口里双击运行** —— 挂载卷是只读的,会导致启动即退出。
+- 首次打开会被 macOS Gatekeeper 拦截(安装包暂未做开发者签名与公证):前往 **系统设置 → 隐私与安全性**,下滑到「已阻止使用 "TSP"」→ 点 **仍要打开**,再按提示确认一次。
+- 若提示 **「"TSP" 已损坏,无法打开」**,或完成上一步后仍一闪退出:打开「终端」执行下面的命令,然后再启动(`xattr` 为 macOS 自带命令,作用是移除下载文件上的隔离标记,不会改动系统设置):
+
+```bash
+xattr -dr com.apple.quarantine /Applications/TSP.app
+```
 
 ---
 
@@ -321,3 +355,48 @@ HTTP 压测使用隔离存储和计数用的模拟策略引擎，覆盖 1/10/30/
 完成后再次访问、单策略查看、轮询、手动重跑、不同任务过载和健康检查。
 它验证调度与去重，不能据此推断真实历史数据下的可承载人数。上线容量仍需在目标
 服务器上按实际数据量、页面组合、任务规模和持续时间测量 CPU、内存与响应延迟。
+
+---
+
+## 内存占用与低配机器
+
+后端启动后会在内存里保留一份完整的 enriched 历史宽表(指标 + 扩展数据列),供策略扫描、监控和回测直接复用,这是主要的内存来源。实测(243 个交易日、约 108 万行、105 列):
+
+| 场景 | 常驻内存 | 启动预热峰值 |
+| :-- | --: | --: |
+| 默认配置(按 CPU 核数并行) | ~1.3 GB | ~1.5–1.8 GB |
+| `POLARS_MAX_THREADS=2` | ~0.8 GB | ~1.2 GB |
+
+给出的是 macOS arm64 实测值。Windows 的内存工作集通常比 macOS 的 RSS 更"实",同一数据量下数值接近或略高;Polars 释放的页不会立即归还系统,所以监控里看到的是历史高水位而不是实时占用。实际需求随数据规模、版本与机器变化。
+
+**2 GB 内存的服务器 / 小主机建议:**
+
+```ini
+# .env
+POLARS_MAX_THREADS=2        # 主要收益项: 用约 40% 的构建耗时换 500MB 内存
+```
+
+```yaml
+# docker-compose.yml 的 app 服务
+    mem_limit: 1500m
+    memswap_limit: 3g         # 留 swap 缓冲, 避免偶发峰值直接触发 OOM kill
+```
+
+- **不要在 2 GB 机器上跑回测/稳健优化/因子挖掘**:这类任务会另起独立 worker 进程并重新加载整套后端,单个约 800 MB,与主进程叠加必然超出。
+- **不要多开实例**:每个后端实例都会各自构建一份历史缓存。重复运行启动脚本会叠加占用,Windows 可用下面的命令确认是否只有一个:
+
+  ```powershell
+  Get-CimInstance Win32_Process |
+    Where-Object { $_.CommandLine -like '*uvicorn*app.main:app*' } |
+    Select-Object ProcessId, ParentProcessId, CommandLine
+  ```
+
+- **确认预热规模**:`data/logs/backend.log` 中的 `enriched 历史缓存: N rows` 表示本次预热实际载入的行数,N 越大占用越高。历史数据较少时(例如首次只同步了几十天)内存会明显低于上表。
+
+**内存保护环境变量**(`/health` 的 `memory` 字段可实时观察主进程 RSS / 系统可用 / cgroup 节流计数):
+
+| 变量 | 默认 | 作用 |
+| :-- | :-- | :-- |
+| `TICK_WORKER_RSS_LIMIT_BYTES` | `6442450944` (6GiB) | 回测/优化独立 worker 的 RSS 上限, 超限终止并返回明确错误(而非拖垮整机); `0` = 不限制。也可在 **设置 → 系统设置 → 性能与内存** 以 GiB 配置 (保存后下一任务生效, 无需重启); 环境变量显式设置时优先于界面配置 |
+| `TICK_HEAVY_MIN_AVAILABLE_BYTES` | `1073741824` (1GiB) | 有效可用内存低于该值时, 新的重任务(回测/因子批量/挖掘)挂起等待内存恢复; 有效预算取宿主机与容器 cgroup v1/v2 的较小值, 包含父级限额和 `memory.high`; `0` = 不检查 |
+| `TICK_DUCKDB_READ_CONCURRENCY` | `3` | DuckDB 并发读上限。读查询走独立连接(MVCC), 同步期的长扫描不再阻塞交互读; 并发数越高峰值内存越大, `1` = 完全串行(旧行为) |

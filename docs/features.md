@@ -1,6 +1,6 @@
 # 功能手册
 
-各功能模块的详细说明。配置见 [configuration.md](./configuration.md),部署见 [deployment.md](./deployment.md),策略相关见 [strategy.md](./strategy.md)。
+各功能模块的详细说明。配置见 [configuration.md](./configuration.md),部署见 [deployment.md](./deployment.md),策略相关见 [strategy.md](./strategy.md),港美股口径见 [multimarket.md](./multimarket.md)。
 
 > 首次使用建议顺序:**设置 → 凭据与能力**(重新检测) → **立即跑盘后管道**(拉日 K + 算指标) → **自选页**加标的 → **策略页**扫描 → **回测页**验证 → **监控中心**配规则。需要基本面口径时,再补 **参考数据**(估值/申万/ST/上市状态)与 **东方财富**(龙虎榜/两融)—— 两者落盘后自动进因子库,回测才能引用。
 
